@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import jsQR from 'jsqr';
+import { supabaseBrowser } from '@/lib/supabase';
 
 interface EquipmentItem {
   id: string;
