@@ -5,8 +5,8 @@ export const metadata: Metadata = {
   title: 'ระบบยืม-คืนอุปกรณ์คลังสินค้า',
   description: 'สแกน QR ยืม-คืนอุปกรณ์สำหรับ พขร. และระบบจัดการสำหรับเจ้าหน้าที่',
   icons: {
-    icon: '/logo.jpg',
-    apple: '/logo.jpg',
+    icon: '/icon.jpg',
+    apple: '/icon.jpg',
   },
 };
 
