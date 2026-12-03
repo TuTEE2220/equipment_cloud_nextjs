@@ -159,7 +159,7 @@ export default function AdminPage() {
     const qrs: Record<string, string> = {};
     for (const it of items) {
       picks[it.id] = true;
-      qrs[it.id] = await QRCode.toDataURL(`${origin}/?code=${encodeURIComponent(it.id)}`, { width: 220, margin: 1 });
+      qrs[it.id] = await QRCode.toDataURL(`${origin}/?code=${encodeURIComponent(it.id)}&openExternalBrowser=1`, { width: 220, margin: 1 });
     }
     setSelectedIds(picks);
     setQrMap(qrs);
