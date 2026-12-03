@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'ระบบยืม-คืนอุปกรณ์คลังสินค้า',
+  title: 'ระบบยืม-คืนอุปกรณ์',
   description: 'สแกน QR ยืม-คืนอุปกรณ์สำหรับ พขร. และระบบจัดการสำหรับเจ้าหน้าที่',
   icons: {
     icon: '/icon.jpg',
