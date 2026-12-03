@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import jsQR from 'jsqr';
-import { supabaseBrowser } from '@/lib/supabase';
 
 interface EquipmentItem {
   id: string;
@@ -40,12 +39,6 @@ export default function DriverScanPage() {
   const [statusMsg, setStatusMsg] = useState('');
   const [camActive, setCamActive] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [requireLogin, setRequireLogin] = useState(false);
-  const [authReady, setAuthReady] = useState(false);
-  const [sessionUser, setSessionUser] = useState<any>(null);
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPass, setLoginPass] = useState('');
-  const [loginErr, setLoginErr] = useState('');
 
   const [receipt, setReceipt] = useState<any>(null);
 
@@ -69,46 +62,11 @@ export default function DriverScanPage() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    Promise.all([
-      fetch('/api/config').then((r) => r.json()).catch(() => ({ requireDriverLogin: false })),
-      supabaseBrowser().auth.getSession(),
-    ]).then(([cfg, sess]) => {
-      const req = !!cfg?.requireDriverLogin;
-      const u = sess?.data?.session?.user || null;
-      setRequireLogin(req);
-      setSessionUser(u);
-      if (u?.user_metadata?.full_name) setBorrowerName(u.user_metadata.full_name);
-      if (u?.user_metadata?.phone) setBorrowerPhone(u.user_metadata.phone);
-      setAuthReady(true);
-
-      const params = new URLSearchParams(window.location.search);
-      const code = params.get('code');
-      if (code && (!req || u)) lookupItem(code, 'single');
-    });
-    return () => stopLiveCam();
-  }, []);
-
-  async function handleDriverLogin(e: React.FormEvent) {
-    e.preventDefault();
-    setLoginErr('');
-    const { data, error } = await supabaseBrowser().auth.signInWithPassword({ email: loginEmail, password: loginPass });
-    if (error || !data.user) {
-      setLoginErr(error?.message || 'อีเมลหรือรหัสผ่านไม่ถูกต้อง');
-      return;
-    }
-    setSessionUser(data.user);
-    if (data.user.user_metadata?.full_name) setBorrowerName(data.user.user_metadata.full_name);
-    if (data.user.user_metadata?.phone) setBorrowerPhone(data.user.user_metadata.phone);
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
     if (code) lookupItem(code, 'single');
-  }
-
-  async function handleDriverLogout() {
-    await supabaseBrowser().auth.signOut();
-    setSessionUser(null);
-    setStep('scan');
-  }
+    return () => stopLiveCam();
+  }, []);
 
   function extractCode(raw: string) {
     const t = raw.trim();
@@ -345,38 +303,21 @@ export default function DriverScanPage() {
   return (
     <div className="min-h-screen flex flex-col">
       <header className="bg-white/95 border-b border-emerald-200 sticky top-0 z-20">
-        <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between">
-          <div>
-            <div className="font-bold text-emerald-900 text-sm sm:text-base">ระบบยืม-คืนอุปกรณ์</div>
-            <div className="text-[11px] text-slate-500">สแกน QR เพื่อยืมหรือคืนทันที (ไม่ต้องล็อกอิน)</div>
+        <div className="max-w-xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img src="/logo.jpg" alt="WC Phattaraporn" className="h-9 sm:h-10 w-auto object-contain rounded shrink-0" />
+            <div className="min-w-0">
+              <div className="font-bold text-emerald-900 text-sm sm:text-base truncate">ระบบยืม-คืนอุปกรณ์</div>
+              <div className="text-[11px] text-slate-500 truncate">สแกน QR เพื่อยืมหรือคืนทันที</div>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            {sessionUser && (
-              <button type="button" onClick={handleDriverLogout} className="px-2.5 py-1.5 rounded-lg border border-red-200 text-xs font-semibold text-red-600">
-                ออก ({sessionUser.user_metadata?.full_name || sessionUser.email})
-              </button>
-            )}
-            <Link href="/admin" className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-              สำหรับเจ้าหน้าที่
-            </Link>
-          </div>
+          <Link href="/admin" className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 shrink-0">
+            สำหรับเจ้าหน้าที่
+          </Link>
         </div>
       </header>
 
       <main className="max-w-lg w-full mx-auto px-4 py-6 flex-1 space-y-4">
-        {authReady && requireLogin && !sessionUser ? (
-          <form onSubmit={handleDriverLogin} className="bg-white rounded-2xl border border-emerald-200 p-6 shadow-sm space-y-4">
-            <div>
-              <h1 className="text-lg font-bold text-emerald-950">เข้าสู่ระบบเพื่อสแกนยืม-คืน</h1>
-              <p className="text-xs text-slate-500 mt-0.5">กรุณาล็อกอินด้วยบัญชีที่เจ้าหน้าที่สร้างให้</p>
-            </div>
-            {loginErr && <div className="text-xs text-red-600 bg-red-50 p-2.5 rounded-xl">{loginErr}</div>}
-            <input required type="email" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} placeholder="อีเมล" className="w-full px-3 py-2.5 rounded-xl border text-sm" />
-            <input required type="password" value={loginPass} onChange={(e) => setLoginPass(e.target.value)} placeholder="รหัสผ่าน" className="w-full px-3 py-2.5 rounded-xl border text-sm" />
-            <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-500 text-white font-bold text-sm">เข้าสู่ระบบ</button>
-          </form>
-        ) : (
-        <>
         {step === 'scan' && (
           <>
             <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-sm space-y-4">
@@ -638,8 +579,6 @@ export default function DriverScanPage() {
               เสร็จสิ้น / สแกนรายการถัดไป
             </button>
           </div>
-        )}
-        </>
         )}
       </main>
     </div>
