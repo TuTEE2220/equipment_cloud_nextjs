@@ -16,10 +16,15 @@ export default function AdminPage() {
   const [password, setPassword] = useState('');
   const [authErr, setAuthErr] = useState('');
 
-  const [tab, setTab] = useState<'items' | 'logs'>('items');
+  const [tab, setTab] = useState<'items' | 'logs' | 'users'>('items');
   const [items, setItems] = useState<any[]>([]);
   const [logs, setLogs] = useState<any[]>([]);
   const [alertEmails, setAlertEmails] = useState('');
+  const [usersList, setUsersList] = useState<any[]>([]);
+  const [currentUserId, setCurrentUserId] = useState('');
+  const [requireDriverLogin, setRequireDriverLogin] = useState(false);
+  const [showAddUser, setShowAddUser] = useState(false);
+  const [newUserForm, setNewUserForm] = useState({ email: '', password: '', fullName: '', phone: '', role: 'driver' });
   const [search, setSearch] = useState('');
   const [toastMsg, setToastMsg] = useState('');
 
@@ -78,6 +83,13 @@ export default function AdminPage() {
         setItems(json.items || []);
         setLogs(json.logs || []);
         setAlertEmails(json.alertEmails || '');
+        const uRes = await fetch('/api/admin/users', { headers: { Authorization: `Bearer ${jwt}` } });
+        const uJson = await uRes.json();
+        if (uJson.ok) {
+          setUsersList(uJson.users || []);
+          setCurrentUserId(uJson.currentUserId || '');
+          setRequireDriverLogin(!!uJson.requireDriverLogin);
+        }
       } else {
         notify('โหลดข้อมูลไม่สำเร็จ: ' + (json.error || res.status));
       }
@@ -199,6 +211,45 @@ export default function AdminPage() {
     else notify(json.error || 'ลบไม่สำเร็จ');
   }
 
+  async function handleCreateUser(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch('/api/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(newUserForm),
+    });
+    const json = await res.json();
+    if (!json.ok) { notify(json.error || 'สร้างผู้ใช้ไม่สำเร็จ'); return; }
+    setShowAddUser(false);
+    setNewUserForm({ email: '', password: '', fullName: '', phone: '', role: 'driver' });
+    loadAdminData();
+    notify('เพิ่มบัญชีผู้ใช้เรียบร้อยแล้ว');
+  }
+
+  async function handleDeleteUser(id: string) {
+    const res = await fetch(`/api/admin/users?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (json.ok) { setUsersList((prev) => prev.filter((u) => u.id !== id)); notify('ลบบัญชีผู้ใช้แล้ว'); }
+    else notify(json.error || 'ลบไม่สำเร็จ');
+  }
+
+  async function toggleRequireDriverLogin() {
+    const nextVal = !requireDriverLogin;
+    const res = await fetch('/api/admin/users', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ requireDriverLogin: nextVal }),
+    });
+    const json = await res.json();
+    if (json.ok) {
+      setRequireDriverLogin(!!json.requireDriverLogin);
+      notify(json.requireDriverLogin ? 'เปิดโหมดบังคับล็อกอินหน้าแรกแล้ว' : 'ปิดโหมดบังคับล็อกอินแล้ว (สแกนได้ทันที)');
+    }
+  }
+
   async function deleteAllLogs() {
     const res = await fetch('/api/admin/logs?all=true', {
       method: 'DELETE',
@@ -275,6 +326,7 @@ export default function AdminPage() {
         <div className="flex gap-2 bg-white p-1.5 rounded-2xl border border-emerald-100">
           <button onClick={() => setTab('items')} className={`flex-1 py-2 rounded-xl text-sm font-bold ${tab === 'items' ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}>รายการอุปกรณ์</button>
           <button onClick={() => setTab('logs')} className={`flex-1 py-2 rounded-xl text-sm font-bold ${tab === 'logs' ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}>ประวัติยืม-คืน</button>
+          <button onClick={() => setTab('users')} className={`flex-1 py-2 rounded-xl text-sm font-bold ${tab === 'users' ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}>จัดการผู้ใช้ ({usersList.length})</button>
         </div>
 
         {tab === 'items' ? (
@@ -333,6 +385,64 @@ export default function AdminPage() {
                       <td className="p-3 text-xs">{l.photo_url ? <a href={l.photo_url} target="_blank" className="text-emerald-700 font-bold underline">ดูรูป</a> : '-'}</td>
                       <td className="p-3 text-right">
                         <button onClick={() => deleteSingleLog(l.id)} className="px-2 py-1 rounded-lg border border-red-200 text-red-600 text-xs font-semibold hover:bg-red-50">ลบ</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'users' && (
+          <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+              <div>
+                <div className="text-sm font-bold text-emerald-950">บังคับให้ผู้ใช้ล็อกอินก่อนสแกนยืม-คืนหน้าแรก</div>
+                <div className="text-xs text-emerald-800">หากเปิดใช้งาน พขร. ต้องล็อกอินด้วยอีเมล/รหัสผ่านก่อน จึงจะสแกนยืม-คืนได้</div>
+              </div>
+              <button
+                type="button"
+                onClick={toggleRequireDriverLogin}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition ${requireDriverLogin ? 'bg-emerald-600 text-white' : 'bg-white border border-slate-300 text-slate-700'}`}
+              >
+                {requireDriverLogin ? 'เปิดใช้งานอยู่ (บังคับล็อกอิน)' : 'ปิดอยู่ (สแกนได้ทันที)'}
+              </button>
+            </div>
+
+            <div className="flex justify-between items-center">
+              <span className="text-xs font-semibold text-slate-500">บัญชีผู้ใช้ทั้งหมดในระบบ ({usersList.length})</span>
+              <button onClick={() => setShowAddUser(true)} className="px-3 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold">+ เพิ่มผู้ใช้ใหม่</button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="bg-emerald-50 text-emerald-900 text-xs">
+                    <th className="p-3">ชื่อ-นามสกุล</th>
+                    <th className="p-3">อีเมล</th>
+                    <th className="p-3">เบอร์โทร</th>
+                    <th className="p-3">สิทธิ์</th>
+                    <th className="p-3 text-right">จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {usersList.map((u) => (
+                    <tr key={u.id}>
+                      <td className="p-3 font-semibold">{u.full_name}</td>
+                      <td className="p-3 text-xs">{u.email}</td>
+                      <td className="p-3 text-xs">{u.phone || '-'}</td>
+                      <td className="p-3 text-xs">
+                        <span className={`px-2 py-0.5 rounded-full font-bold ${u.role === 'admin' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>
+                          {u.role === 'admin' ? 'เจ้าหน้าที่ (Admin)' : 'พขร. (Driver)'}
+                        </span>
+                      </td>
+                      <td className="p-3 text-right">
+                        {u.id === currentUserId ? (
+                          <span className="text-xs text-slate-400">บัญชีปัจจุบัน</span>
+                        ) : (
+                          <button onClick={() => handleDeleteUser(u.id)} className="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50">ลบ</button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -455,6 +565,28 @@ export default function AdminPage() {
               })}
             </div>
           </div>
+        </div>
+      )}
+      {/* Add User Modal */}
+      {showAddUser && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print">
+          <form onSubmit={handleCreateUser} className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3">
+            <h3 className="font-bold text-slate-900">เพิ่มบัญชีผู้ใช้งานใหม่</h3>
+            <input required value={newUserForm.fullName} onChange={(e) => setNewUserForm({ ...newUserForm, fullName: e.target.value })} placeholder="ชื่อ-นามสกุล *" className="w-full px-3 py-2 border rounded-xl text-sm" />
+            <input required type="email" value={newUserForm.email} onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })} placeholder="อีเมลสำหรับเข้าสู่ระบบ *" className="w-full px-3 py-2 border rounded-xl text-sm" />
+            <input required type="password" minLength={6} value={newUserForm.password} onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })} placeholder="รหัสผ่าน (6 ตัวอักษรขึ้นไป) *" className="w-full px-3 py-2 border rounded-xl text-sm" />
+            <div className="grid grid-cols-2 gap-2">
+              <input type="tel" value={newUserForm.phone} onChange={(e) => setNewUserForm({ ...newUserForm, phone: e.target.value })} placeholder="เบอร์โทร (ถ้ามี)" className="px-3 py-2 border rounded-xl text-sm" />
+              <select value={newUserForm.role} onChange={(e) => setNewUserForm({ ...newUserForm, role: e.target.value })} className="px-3 py-2 border rounded-xl text-sm bg-white">
+                <option value="driver">พขร. (Driver)</option>
+                <option value="admin">เจ้าหน้าที่ (Admin)</option>
+              </select>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowAddUser(false)} className="px-4 py-2 border rounded-xl text-xs font-bold">ยกเลิก</button>
+              <button type="submit" className="px-4 py-2 bg-emerald-500 text-white rounded-xl text-xs font-bold">สร้างบัญชี</button>
+            </div>
+          </form>
         </div>
       )}
     </div>
