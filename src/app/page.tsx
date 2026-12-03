@@ -34,12 +34,13 @@ function calcDueDate(baseStr: string, days: number) {
 
 export default function DriverScanPage() {
   const [step, setStep] = useState<'scan' | 'form' | 'receipt'>('scan');
+  const [scanMode, setScanMode] = useState<'single' | 'batch'>('single');
+  const [cart, setCart] = useState<EquipmentItem[]>([]);
   const [manualCode, setManualCode] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [camActive, setCamActive] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const [item, setItem] = useState<EquipmentItem | null>(null);
   const [receipt, setReceipt] = useState<any>(null);
 
   // Borrow form fields
@@ -64,7 +65,7 @@ export default function DriverScanPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
-    if (code) lookupItem(code);
+    if (code) lookupItem(code, 'single');
     return () => stopLiveCam();
   }, []);
 
@@ -81,7 +82,8 @@ export default function DriverScanPage() {
     setCamActive(false);
   }
 
-  async function startLiveCam() {
+  async function startLiveCam(modeOverride?: 'single' | 'batch') {
+    const activeMode = modeOverride || scanMode;
     if (camActive) { stopLiveCam(); return; }
     if (!navigator.mediaDevices?.getUserMedia) {
       setStatusMsg('เบราว์เซอร์ไม่รองรับกล้องสด กรุณาพิมพ์รหัสอุปกรณ์ด้านล่าง');
@@ -124,7 +126,7 @@ export default function DriverScanPage() {
         const qr = jsQR(imgData.data, canvas.width, canvas.height, { inversionAttempts: 'attemptBoth' });
         if (qr?.data) {
           stopLiveCam();
-          lookupItem(extractCode(qr.data));
+          lookupItem(extractCode(qr.data), activeMode);
           return;
         }
         if (detector) {
@@ -132,7 +134,7 @@ export default function DriverScanPage() {
             const codes = await detector.detect(canvas);
             if (codes?.[0]?.rawValue) {
               stopLiveCam();
-              lookupItem(extractCode(codes[0].rawValue));
+              lookupItem(extractCode(codes[0].rawValue), activeMode);
             }
           } catch {}
         }
@@ -158,12 +160,24 @@ export default function DriverScanPage() {
       ctx.drawImage(img, 0, 0, c.width, c.height);
       const qr = jsQR(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { inversionAttempts: 'attemptBoth' });
       URL.revokeObjectURL(img.src);
-      if (qr?.data) lookupItem(extractCode(qr.data));
+      if (qr?.data) lookupItem(extractCode(qr.data), scanMode);
       else setStatusMsg('ไม่พบ QR ในรูป กรุณาลองใหม่หรือพิมพ์รหัสอุปกรณ์');
     };
   }
 
-  async function lookupItem(rawCode: string) {
+  function prepareFormFromItems(selected: EquipmentItem[]) {
+    setCart(selected);
+    setBorrowedAt(nowLocalInput());
+    setBorrowDays(1);
+    setReturnerName(selected[0]?.borrower_name || '');
+    setPhotoFile(null);
+    setPhotoPreview('');
+    setStatusMsg('');
+    setStep('form');
+  }
+
+  async function lookupItem(rawCode: string, modeOverride?: 'single' | 'batch') {
+    const mode = modeOverride || scanMode;
     const code = extractCode(rawCode);
     if (!code) return;
     stopLiveCam();
@@ -176,13 +190,30 @@ export default function DriverScanPage() {
         setStatusMsg(json.error || 'ไม่พบอุปกรณ์');
         return;
       }
-      setItem(json.item);
-      setBorrowedAt(nowLocalInput());
-      setBorrowDays(1);
-      setReturnerName(json.item.borrower_name || '');
-      setPhotoFile(null);
-      setPhotoPreview('');
-      setStep('form');
+      const found: EquipmentItem = json.item;
+
+      if (mode === 'single') {
+        prepareFormFromItems([found]);
+        return;
+      }
+
+      // Batch (Cart) Mode
+      if (found.status === 'ส่งซ่อม') {
+        setStatusMsg(`อุปกรณ์ ${found.id} อยู่ระหว่างส่งซ่อม ไม่สามารถเพิ่มลงตะกร้าได้`);
+        return;
+      }
+      if (cart.some((x) => x.id === found.id)) {
+        setStatusMsg(`อุปกรณ์ ${found.id} อยู่ในตะกร้าแล้ว`);
+        return;
+      }
+      if (cart.length > 0 && cart[0].status !== found.status) {
+        setStatusMsg(`ไม่สามารถผสมรายการ "${cart[0].status}" กับ "${found.status}" ในตะกร้าเดียวกันได้`);
+        return;
+      }
+
+      setCart((prev) => [...prev, found]);
+      setManualCode('');
+      setStatusMsg(`เพิ่ม ${found.id} (${found.category}) ลงตะกร้าแล้ว — สแกนชิ้นต่อไปหรือกดกรอกข้อมูล`);
     } catch (e: any) {
       setStatusMsg(e?.message || 'เชื่อมต่อไม่สำเร็จ');
     } finally {
@@ -190,10 +221,10 @@ export default function DriverScanPage() {
     }
   }
 
-  async function uploadToStorage(file: File, prefix: string, itemId: string) {
+  async function uploadToStorage(file: File, prefix: string, tag: string) {
     const sb = supabaseBrowser();
     const ext = file.name.split('.').pop() || 'jpg';
-    const path = `${prefix}/${itemId}_${Date.now()}.${ext}`;
+    const path = `${prefix}/${tag}_${Date.now()}.${ext}`;
     const { error } = await sb.storage.from('equipment-photos').upload(path, file, { upsert: true });
     if (error) throw new Error('อัปโหลดรูปไม่สำเร็จ: ' + error.message);
     const { data } = sb.storage.from('equipment-photos').getPublicUrl(path);
@@ -202,19 +233,19 @@ export default function DriverScanPage() {
 
   async function handleBorrowSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!item || !photoFile) {
-      setStatusMsg('กรุณากรอกข้อมูลและถ่ายรูปตัวอุปกรณ์ให้ครบ');
+    if (!cart.length || !photoFile) {
+      setStatusMsg('กรุณากรอกข้อมูลและถ่ายรูปอุปกรณ์ให้ครบ');
       return;
     }
     setLoading(true);
     try {
-      const photoUrl = await uploadToStorage(photoFile, 'borrow', item.id);
+      const photoUrl = await uploadToStorage(photoFile, 'borrow', cart.map((c) => c.id).join('_').slice(0, 40));
       const dueDate = calcDueDate(borrowedAt, borrowDays);
       const res = await fetch('/api/borrow', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          itemId: item.id,
+          itemIds: cart.map((c) => c.id),
           borrowerName,
           borrowerPhone,
           vehicleNo,
@@ -230,6 +261,7 @@ export default function DriverScanPage() {
         return;
       }
       setReceipt(json.receipt);
+      setCart([]);
       setStep('receipt');
     } catch (err: any) {
       setStatusMsg(err?.message || 'เกิดข้อผิดพลาด');
@@ -240,17 +272,17 @@ export default function DriverScanPage() {
 
   async function handleReturnSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!item || !photoFile) {
-      setStatusMsg('กรุณาถ่ายรูปตัวอุปกรณ์ตอนคืน');
+    if (!cart.length || !photoFile) {
+      setStatusMsg('กรุณาถ่ายรูปอุปกรณ์ตอนคืน');
       return;
     }
     setLoading(true);
     try {
-      const photoUrl = await uploadToStorage(photoFile, 'return', item.id);
+      const photoUrl = await uploadToStorage(photoFile, 'return', cart.map((c) => c.id).join('_').slice(0, 40));
       const res = await fetch('/api/return', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ itemId: item.id, returnerName, condition, photoUrl }),
+        body: JSON.stringify({ itemIds: cart.map((c) => c.id), returnerName, condition, photoUrl }),
       });
       const json = await res.json();
       if (!res.ok || !json.ok) {
@@ -258,6 +290,7 @@ export default function DriverScanPage() {
         return;
       }
       setReceipt(json.receipt);
+      setCart([]);
       setStep('receipt');
     } catch (err: any) {
       setStatusMsg(err?.message || 'เกิดข้อผิดพลาด');
@@ -265,6 +298,8 @@ export default function DriverScanPage() {
       setLoading(false);
     }
   }
+
+  const primaryItem = cart[0] || null;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -280,94 +315,167 @@ export default function DriverScanPage() {
         </div>
       </header>
 
-      <main className="max-w-lg w-full mx-auto px-4 py-6 flex-1">
+      <main className="max-w-lg w-full mx-auto px-4 py-6 flex-1 space-y-4">
         {step === 'scan' && (
-          <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-sm space-y-4">
-            <div className="flex items-center justify-between">
-              <h1 className="font-bold text-slate-900">สแกน QR Code บนตัวอุปกรณ์</h1>
-              {camActive && (
-                <button onClick={stopLiveCam} className="text-xs px-3 py-1 rounded-lg border border-slate-300 font-semibold">
-                  ปิดกล้อง
+          <>
+            <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-sm space-y-4">
+              {/* Mode Toggle */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-emerald-50 rounded-xl border border-emerald-200">
+                <button
+                  type="button"
+                  onClick={() => { setScanMode('single'); setStatusMsg(''); }}
+                  className={`py-2 rounded-lg text-xs font-bold transition ${scanMode === 'single' ? 'bg-emerald-500 text-white shadow-sm' : 'text-emerald-900'}`}
+                >
+                  สแกนทีละชิ้น (ด่วน)
                 </button>
-              )}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => { setScanMode('batch'); setStatusMsg(''); }}
+                  className={`py-2 rounded-lg text-xs font-bold transition ${scanMode === 'batch' ? 'bg-emerald-500 text-white shadow-sm' : 'text-emerald-900'}`}
+                >
+                  ยืม/คืนหลายชิ้น ({cart.length})
+                </button>
+              </div>
 
-            {camActive ? (
-              <div className="relative bg-slate-900 rounded-2xl h-64 overflow-hidden">
-                <video ref={videoRef} className="w-full h-full object-cover" playsInline muted autoPlay />
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="relative w-44 h-44 border-2 border-emerald-400 rounded-2xl shadow-[0_0_0_999px_rgba(15,23,42,0.42)]">
-                    <div className="live-laser absolute left-3 right-3 h-0.5 bg-emerald-400" />
+              <div className="flex items-center justify-between">
+                <h1 className="font-bold text-slate-900 text-sm sm:text-base">
+                  {scanMode === 'batch' ? 'สแกนหลายชิ้นใส่ตะกร้า (กรอกข้อมูลครั้งเดียว)' : 'สแกน QR Code บนตัวอุปกรณ์'}
+                </h1>
+                {camActive && (
+                  <button onClick={stopLiveCam} className="text-xs px-3 py-1 rounded-lg border border-slate-300 font-semibold">
+                    ปิดกล้อง
+                  </button>
+                )}
+              </div>
+
+              {camActive ? (
+                <div className="relative bg-slate-900 rounded-2xl h-64 overflow-hidden">
+                  <video ref={videoRef} className="w-full h-full object-cover" playsInline muted autoPlay />
+                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                    <div className="relative w-44 h-44 border-2 border-emerald-400 rounded-2xl shadow-[0_0_0_999px_rgba(15,23,42,0.42)]">
+                      <div className="live-laser absolute left-3 right-3 h-0.5 bg-emerald-400" />
+                    </div>
                   </div>
                 </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => startLiveCam()}
+                  className="w-full py-7 px-4 rounded-2xl border-2 border-dashed border-emerald-500 bg-gradient-to-br from-emerald-50 to-green-100 hover:from-emerald-100 hover:to-green-200 text-center transition"
+                >
+                  <div className="text-base font-bold text-emerald-900">เปิดกล้องสแกน QR ทันที</div>
+                  <div className="text-xs text-emerald-700 mt-1">
+                    {scanMode === 'batch' ? 'สแกนเพิ่มทีละชิ้นลงตะกร้าได้เลย ไม่ต้องกดถ่าย' : 'ส่องกล้องไปที่สติกเกอร์ ระบบจะสแกนอัตโนมัติไม่ต้องกดถ่าย'}
+                  </div>
+                </button>
+              )}
+
+              <div className="text-center">
+                <label className="inline-block px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 cursor-pointer hover:bg-slate-50">
+                  หรืออัปโหลดรูปภาพ QR จากเครื่อง
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => decodeFromImage(e.target.files?.[0])} />
+                </label>
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={startLiveCam}
-                className="w-full py-7 px-4 rounded-2xl border-2 border-dashed border-emerald-500 bg-gradient-to-br from-emerald-50 to-green-100 hover:from-emerald-100 hover:to-green-200 text-center transition"
-              >
-                <div className="text-base font-bold text-emerald-900">เปิดกล้องสแกน QR ทันที</div>
-                <div className="text-xs text-emerald-700 mt-1">ส่องกล้องไปที่สติกเกอร์ ระบบจะสแกนอัตโนมัติไม่ต้องกดถ่าย</div>
-              </button>
+
+              {statusMsg && <div className="text-xs text-center font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">{statusMsg}</div>}
+
+              <div className="flex gap-2 pt-2 border-t border-slate-100">
+                <input
+                  value={manualCode}
+                  onChange={(e) => setManualCode(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && lookupItem(manualCode)}
+                  placeholder={scanMode === 'batch' ? 'พิมพ์รหัสเพื่อเพิ่มลงตะกร้า เช่น DL-001' : 'หรือพิมพ์รหัสอุปกรณ์ เช่น DL-001'}
+                  className="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => lookupItem(manualCode)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold disabled:opacity-50"
+                >
+                  {scanMode === 'batch' ? '+ เพิ่ม' : 'ตกลง'}
+                </button>
+              </div>
+            </div>
+
+            {/* Cart Panel (Visible when in batch mode or cart has items) */}
+            {(scanMode === 'batch' || cart.length > 0) && (
+              <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="font-bold text-sm text-emerald-950">
+                    ตะกร้าอุปกรณ์ ({cart.length} ชิ้น)
+                    {cart[0] && <span className="ml-2 text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">{cart[0].status === 'ว่าง' ? 'กำลังยืม' : 'กำลังคืน'}</span>}
+                  </div>
+                  {cart.length > 0 && (
+                    <button type="button" onClick={() => setCart([])} className="text-xs text-red-600 font-semibold">ล้างตะกร้า</button>
+                  )}
+                </div>
+
+                {cart.length === 0 ? (
+                  <div className="text-xs text-slate-400 text-center py-4 border border-dashed rounded-xl">
+                    ยังไม่มีรายการในตะกร้า — สแกน QR หรือพิมพ์รหัสเพื่อเพิ่มได้เลย
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {cart.map((c) => (
+                      <div key={c.id} className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
+                        <div>
+                          <strong className="text-emerald-950">{c.id}</strong> • {c.category}
+                          <div className="text-slate-500">{c.model}</div>
+                        </div>
+                        <button type="button" onClick={() => setCart((prev) => prev.filter((x) => x.id !== c.id))} className="text-red-600 font-bold px-2 py-1">ลบ</button>
+                      </div>
+                    ))}
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <button type="button" onClick={() => startLiveCam('batch')} className="py-2.5 rounded-xl border border-emerald-400 text-emerald-800 font-bold text-xs">
+                        + สแกนเพิ่มอีกชิ้น
+                      </button>
+                      <button type="button" onClick={() => prepareFormFromItems(cart)} className="py-2.5 rounded-xl bg-emerald-500 text-white font-bold text-xs shadow-sm">
+                        ถัดไป: กรอกข้อมูล ({cart.length})
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
-
-            <div className="text-center">
-              <label className="inline-block px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 cursor-pointer hover:bg-slate-50">
-                หรืออัปโหลดรูปภาพ QR จากเครื่อง
-                <input type="file" accept="image/*" className="hidden" onChange={(e) => decodeFromImage(e.target.files?.[0])} />
-              </label>
-            </div>
-
-            {statusMsg && <div className="text-xs text-center font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">{statusMsg}</div>}
-
-            <div className="flex gap-2 pt-2 border-t border-slate-100">
-              <input
-                value={manualCode}
-                onChange={(e) => setManualCode(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && lookupItem(manualCode)}
-                placeholder="หรือพิมพ์รหัสอุปกรณ์ เช่น DL-001"
-                className="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => lookupItem(manualCode)}
-                className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold disabled:opacity-50"
-              >
-                ตกลง
-              </button>
-            </div>
-          </div>
+          </>
         )}
 
-        {step === 'form' && item && (
+        {step === 'form' && primaryItem && (
           <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-sm space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-slate-900">
-                {item.status === 'ว่าง' ? 'กรอกข้อมูลการยืม' : item.status === 'กำลังใช้งาน' ? 'บันทึกการคืนอุปกรณ์' : 'อุปกรณ์ส่งซ่อม'}
+                {primaryItem.status === 'ว่าง'
+                  ? `กรอกข้อมูลการยืม (${cart.length} ชิ้น)`
+                  : primaryItem.status === 'กำลังใช้งาน'
+                  ? `บันทึกการคืนอุปกรณ์ (${cart.length} ชิ้น)`
+                  : 'อุปกรณ์ส่งซ่อม'}
               </h2>
               <button onClick={() => setStep('scan')} className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 font-semibold">
-                สแกนใหม่
+                {scanMode === 'batch' ? 'กลับไปเพิ่ม/แก้ตะกร้า' : 'สแกนใหม่'}
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-              <div className="flex items-center gap-3">
-                {item.device_photo_url && (
-                  <img src={item.device_photo_url} alt={item.id} className="w-12 h-12 rounded-lg object-cover border border-emerald-200" />
-                )}
-                <div>
-                  <div className="font-bold text-emerald-950">{item.id} • {item.category}</div>
-                  <div className="text-xs text-slate-600">{item.model}</div>
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+              {cart.map((c) => (
+                <div key={c.id} className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    {c.device_photo_url && (
+                      <img src={c.device_photo_url} alt={c.id} className="w-9 h-9 rounded-lg object-cover border border-emerald-200" />
+                    )}
+                    <div>
+                      <span className="font-bold text-emerald-950">{c.id}</span> • {c.category}
+                      <div className="text-slate-600">{c.model}</div>
+                    </div>
+                  </div>
+                  <span className="font-bold px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-emerald-800">{c.status}</span>
                 </div>
-              </div>
-              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-emerald-800">{item.status}</span>
+              ))}
             </div>
 
             {statusMsg && <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl p-2.5">{statusMsg}</div>}
 
-            {item.status === 'ว่าง' && (
+            {primaryItem.status === 'ว่าง' && (
               <form onSubmit={handleBorrowSubmit} className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -397,7 +505,9 @@ export default function DriverScanPage() {
                   กำหนดคืน: <strong>{calcDueDate(borrowedAt, borrowDays)}</strong> (หากเกินกำหนด เจ้าหน้าที่จะติดต่อกลับ)
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">5. ถ่ายรูปตัวอุปกรณ์ *</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    5. ถ่ายรูปตัวอุปกรณ์ {cart.length > 1 ? `(ถ่ายรูปรวมทั้ง ${cart.length} ชิ้น)` : ''} *
+                  </label>
                   <input required type="file" accept="image/*" capture="environment" onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) { setPhotoFile(f); setPhotoPreview(URL.createObjectURL(f)); }
@@ -405,16 +515,16 @@ export default function DriverScanPage() {
                   {photoPreview && <img src={photoPreview} alt="preview" className="mt-2 w-full h-44 object-cover rounded-xl border" />}
                 </div>
                 <button type="submit" disabled={loading} className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm disabled:opacity-50">
-                  {loading ? 'กำลังบันทึก...' : 'ยืนยันการยืมอุปกรณ์'}
+                  {loading ? 'กำลังบันทึก...' : `ยืนยันการยืมทั้งหมด (${cart.length} ชิ้น)`}
                 </button>
               </form>
             )}
 
-            {item.status === 'กำลังใช้งาน' && (
+            {primaryItem.status === 'กำลังใช้งาน' && (
               <form onSubmit={handleReturnSubmit} className="space-y-3">
                 <div className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1">
-                  <div>ผู้ยืม: <strong>{item.borrower_name}</strong> ({item.borrower_phone || '-'})</div>
-                  <div>ทะเบียน: <strong>{item.vehicle_no}</strong> • กำหนดคืน: <strong>{item.due_date}</strong></div>
+                  <div>ผู้ยืม: <strong>{primaryItem.borrower_name}</strong> ({primaryItem.borrower_phone || '-'})</div>
+                  <div>ทะเบียน: <strong>{primaryItem.vehicle_no}</strong> • กำหนดคืน: <strong>{primaryItem.due_date}</strong></div>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">1. ชื่อผู้คืน *</label>
@@ -429,7 +539,9 @@ export default function DriverScanPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">3. ถ่ายรูปตัวอุปกรณ์ตอนคืน *</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    3. ถ่ายรูปตัวอุปกรณ์ตอนคืน {cart.length > 1 ? `(ถ่ายรูปรวมทั้ง ${cart.length} ชิ้น)` : ''} *
+                  </label>
                   <input required type="file" accept="image/*" capture="environment" onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) { setPhotoFile(f); setPhotoPreview(URL.createObjectURL(f)); }
@@ -437,7 +549,7 @@ export default function DriverScanPage() {
                   {photoPreview && <img src={photoPreview} alt="preview" className="mt-2 w-full h-44 object-cover rounded-xl border" />}
                 </div>
                 <button type="submit" disabled={loading} className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm disabled:opacity-50">
-                  {loading ? 'กำลังบันทึก...' : 'ยืนยันการคืนอุปกรณ์'}
+                  {loading ? 'กำลังบันทึก...' : `ยืนยันการคืนทั้งหมด (${cart.length} ชิ้น)`}
                 </button>
               </form>
             )}
@@ -448,15 +560,20 @@ export default function DriverScanPage() {
           <div className="bg-white rounded-2xl border border-emerald-200 p-6 shadow-sm text-center space-y-4">
             <div className="w-14 h-14 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-2xl font-bold">✓</div>
             <h2 className="text-lg font-bold text-emerald-900">
-              {receipt.action === 'ยืม' ? 'บันทึกการยืมสำเร็จ' : 'บันทึกการคืนสำเร็จ'}
+              {receipt.action === 'ยืม' ? `บันทึกการยืมสำเร็จ (${receipt.items.length} ชิ้น)` : `บันทึกการคืนสำเร็จ (${receipt.items.length} ชิ้น)`}
             </h2>
-            <div className="text-left text-sm bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-1">
-              <div><strong>อุปกรณ์:</strong> {receipt.itemId} ({receipt.model})</div>
-              <div><strong>ผู้ดำเนินการ:</strong> {receipt.personName} {receipt.phone ? `(${receipt.phone})` : ''}</div>
+            <div className="text-left text-sm bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-1.5">
+              <div><strong>รายการอุปกรณ์:</strong></div>
+              <ul className="list-disc list-inside text-xs text-slate-700 space-y-0.5">
+                {receipt.items.map((it: any) => (
+                  <li key={it.id}><strong>{it.id}</strong> ({it.category} • {it.model})</li>
+                ))}
+              </ul>
+              <div className="pt-1"><strong>ผู้ดำเนินการ:</strong> {receipt.personName} {receipt.phone ? `(${receipt.phone})` : ''}</div>
               <div><strong>ทะเบียนรถ:</strong> {receipt.vehicleNo}</div>
               {receipt.dueDate && <div><strong>กำหนดคืน:</strong> {receipt.dueDate}</div>}
             </div>
-            <button onClick={() => { setStep('scan'); setManualCode(''); }} className="w-full py-2.5 rounded-xl bg-emerald-500 text-white font-bold text-sm">
+            <button onClick={() => { setStep('scan'); setManualCode(''); setCart([]); setStatusMsg(''); }} className="w-full py-2.5 rounded-xl bg-emerald-500 text-white font-bold text-sm">
               เสร็จสิ้น / สแกนรายการถัดไป
             </button>
           </div>
