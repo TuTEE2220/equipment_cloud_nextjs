@@ -1,0 +1,23 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@keyframes scanLaser {
+  0% { top: 14%; opacity: 0.45; }
+  50% { top: 82%; opacity: 1; }
+  100% { top: 14%; opacity: 0.45; }
+}
+.live-laser {
+  animation: scanLaser 2s ease-in-out infinite;
+}
+
+@media print {
+  @page { size: A4 portrait; margin: 10mm; }
+  .no-print { display: none !important; }
+  .sticker-unselected { display: none !important; }
+  .print-grid {
+    display: grid !important;
+    grid-template-columns: repeat(3, 1fr) !important;
+    gap: 10px !important;
+  }
+}

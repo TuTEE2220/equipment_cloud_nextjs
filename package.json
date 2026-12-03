@@ -9,7 +9,7 @@
     "lint": "next lint"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.47.0",
+    "@supabase/supabase-js": "^2.49.4",
     "jsqr": "^1.4.0",
     "next": "^15.1.0",
     "qrcode": "^1.5.4",
