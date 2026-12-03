@@ -386,7 +386,7 @@ export default function DriverScanPage() {
                   value={manualCode}
                   onChange={(e) => setManualCode(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && lookupItem(manualCode)}
-                  placeholder={scanMode === 'batch' ? 'พิมพ์รหัสเพื่อเพิ่มลงตะกร้า เช่น DL-001' : 'หรือพิมพ์รหัสอุปกรณ์ เช่น DL-001'}
+                  placeholder={scanMode === 'batch' ? 'พิมพ์รหัสอุปกรณ์' : ''}
                   className="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
                 <button
