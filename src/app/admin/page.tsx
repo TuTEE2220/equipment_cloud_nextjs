@@ -1,4 +1,5 @@
 'use client';
+
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import QRCode from 'qrcode';
@@ -21,10 +22,14 @@ export default function AdminPage() {
   const [alertEmails, setAlertEmails] = useState('');
   const [usersList, setUsersList] = useState<any[]>([]);
   const [currentUserId, setCurrentUserId] = useState('');
-  const [requireDriverLogin, setRequireDriverLogin] = useState(false);
   const [showAddUser, setShowAddUser] = useState(false);
-  const [newUserForm, setNewUserForm] = useState({ email: '', password: '', fullName: '', phone: '', role: 'driver' });
+  const [newUserForm, setNewUserForm] = useState({ email: '', password: '', fullName: '', phone: '' });
   const [search, setSearch] = useState('');
+  const [logSearch, setLogSearch] = useState('');
+  const [logCategory, setLogCategory] = useState('ทั้งหมด');
+  const [logAction, setLogAction] = useState('ทั้งหมด');
+  const [selectedLogIds, setSelectedLogIds] = useState<Record<number, boolean>>({});
+  const [confirmDeleteSelectedLogs, setConfirmDeleteSelectedLogs] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
 
   // Add/Edit modal
@@ -87,7 +92,6 @@ export default function AdminPage() {
         if (uJson.ok) {
           setUsersList(uJson.users || []);
           setCurrentUserId(uJson.currentUserId || '');
-          setRequireDriverLogin(!!uJson.requireDriverLogin);
         }
       } else {
         notify('โหลดข้อมูลไม่สำเร็จ: ' + (json.error || res.status));
@@ -206,8 +210,38 @@ export default function AdminPage() {
       headers: { Authorization: `Bearer ${token}` },
     });
     const json = await res.json();
-    if (json.ok) { setLogs((prev) => prev.filter((l) => l.id !== id)); notify('ลบรายการประวัติแล้ว'); }
-    else notify(json.error || 'ลบไม่สำเร็จ');
+    if (json.ok) {
+      setLogs((prev) => prev.filter((l) => l.id !== id));
+      setSelectedLogIds((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      notify('ลบรายการประวัติแล้ว');
+    } else {
+      notify(json.error || 'ลบไม่สำเร็จ');
+    }
+  }
+
+  async function deleteSelectedLogs() {
+    const ids = Object.entries(selectedLogIds)
+      .filter(([, checked]) => checked)
+      .map(([id]) => Number(id));
+    if (ids.length === 0) return;
+    const res = await fetch(`/api/admin/logs?ids=${ids.join(',')}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (json.ok) {
+      const idSet = new Set(ids);
+      setLogs((prev) => prev.filter((l) => !idSet.has(l.id)));
+      setSelectedLogIds({});
+      setConfirmDeleteSelectedLogs(false);
+      notify(`ลบประวัติที่เลือก ${ids.length} รายการเรียบร้อย`);
+    } else {
+      notify(json.error || 'ลบประวัติที่เลือกไม่สำเร็จ');
+    }
   }
 
   async function handleCreateUser(e: React.FormEvent) {
@@ -220,9 +254,9 @@ export default function AdminPage() {
     const json = await res.json();
     if (!json.ok) { notify(json.error || 'สร้างผู้ใช้ไม่สำเร็จ'); return; }
     setShowAddUser(false);
-    setNewUserForm({ email: '', password: '', fullName: '', phone: '', role: 'driver' });
+    setNewUserForm({ email: '', password: '', fullName: '', phone: '' });
     loadAdminData();
-    notify('เพิ่มบัญชีผู้ใช้เรียบร้อยแล้ว');
+    notify('เพิ่มผู้ดูแลระบบ (Admin) เรียบร้อยแล้ว');
   }
 
   async function handleDeleteUser(id: string) {
@@ -235,27 +269,13 @@ export default function AdminPage() {
     else notify(json.error || 'ลบไม่สำเร็จ');
   }
 
-  async function toggleRequireDriverLogin() {
-    const nextVal = !requireDriverLogin;
-    const res = await fetch('/api/admin/users', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ requireDriverLogin: nextVal }),
-    });
-    const json = await res.json();
-    if (json.ok) {
-      setRequireDriverLogin(!!json.requireDriverLogin);
-      notify(json.requireDriverLogin ? 'เปิดโหมดบังคับล็อกอินหน้าแรกแล้ว' : 'ปิดโหมดบังคับล็อกอินแล้ว (สแกนได้ทันที)');
-    }
-  }
-
   async function deleteAllLogs() {
     const res = await fetch('/api/admin/logs?all=true', {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
     const json = await res.json();
-    if (json.ok) { setLogs([]); setConfirmClearLogs(false); notify('ล้างประวัติทั้งหมดเรียบร้อย'); }
+    if (json.ok) { setLogs([]); setSelectedLogIds({}); setConfirmClearLogs(false); notify('ล้างประวัติทั้งหมดเรียบร้อย'); }
     else notify(json.error || 'ล้างประวัติไม่สำเร็จ');
   }
 
@@ -269,9 +289,39 @@ export default function AdminPage() {
     notify(json.sent ? `ส่งแจ้งเตือน ${json.count} รายการไปยัง ${json.recipients} แล้ว` : (json.reason || json.error || 'ไม่สำเร็จ'));
   }
 
+  const logCategories = Array.from(new Set([...CATEGORIES, ...logs.map((l) => l.category).filter(Boolean)]));
+  const filteredLogs = logs.filter((l) => {
+    if (logCategory !== 'ทั้งหมด' && l.category !== logCategory) return false;
+    if (logAction !== 'ทั้งหมด' && l.action !== logAction) return false;
+    if (logSearch.trim()) {
+      const q = logSearch.trim().toLowerCase();
+      const hay = `${l.tx_code || ''} ${l.action || ''} ${l.item_id || ''} ${l.category || ''} ${l.person_name || ''} ${l.phone || ''} ${l.vehicle_no || ''} ${l.note || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const selectedLogCount = filteredLogs.filter((l) => selectedLogIds[l.id]).length;
+  const allFilteredLogsSelected = filteredLogs.length > 0 && selectedLogCount === filteredLogs.length;
+
+  function toggleAllFilteredLogs() {
+    if (allFilteredLogsSelected) {
+      setSelectedLogIds((prev) => {
+        const next = { ...prev };
+        filteredLogs.forEach((l) => delete next[l.id]);
+        return next;
+      });
+    } else {
+      setSelectedLogIds((prev) => {
+        const next = { ...prev };
+        filteredLogs.forEach((l) => { next[l.id] = true; });
+        return next;
+      });
+    }
+  }
+
   function exportCsv() {
     const headers = ['Tx_Code', 'Action', 'Item_ID', 'Category', 'Person_Name', 'Phone', 'Vehicle_No', 'Days', 'Due_Date', 'Photo_URL', 'Note', 'Created_At'];
-    const rows = logs.map((l) => [l.tx_code, l.action, l.item_id, l.category, l.person_name, l.phone, l.vehicle_no, l.borrow_days, l.due_date, l.photo_url, l.note, l.created_at]);
+    const rows = filteredLogs.map((l) => [l.tx_code, l.action, l.item_id, l.category, l.person_name, l.phone, l.vehicle_no, l.borrow_days, l.due_date, l.photo_url, l.note, l.created_at]);
     const csv = '\uFEFF' + [headers, ...rows].map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
@@ -283,7 +333,10 @@ export default function AdminPage() {
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-emerald-50 to-green-100">
         <form onSubmit={handleLogin} className="w-full max-w-sm bg-white rounded-2xl border border-emerald-200 p-6 shadow-xl space-y-4">
-          <h1 className="text-lg font-bold text-emerald-900">เข้าสู่ระบบเจ้าหน้าที่</h1>
+          <div className="flex flex-col items-center gap-2 pb-1">
+            <img src="/logo.jpg" alt="WC Phattaraporn" className="h-12 w-auto object-contain" />
+            <h1 className="text-lg font-bold text-emerald-900">เข้าสู่ระบบเจ้าหน้าที่</h1>
+          </div>
           {authErr && <div className="text-xs text-red-600 bg-red-50 p-2.5 rounded-lg">{authErr}</div>}
           <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="อีเมลเจ้าหน้าที่" className="w-full px-3 py-2.5 rounded-xl border text-sm" />
           <input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="รหัสผ่าน" className="w-full px-3 py-2.5 rounded-xl border text-sm" />
@@ -304,7 +357,10 @@ export default function AdminPage() {
 
       <header className="bg-white border-b border-emerald-200 no-print">
         <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
-          <div className="font-bold text-emerald-900">ศูนย์จัดการอุปกรณ์ (Cloud)</div>
+          <div className="flex items-center gap-2.5">
+            <img src="/logo.jpg" alt="WC Phattaraporn" className="h-9 w-auto object-contain rounded" />
+            <div className="font-bold text-emerald-900 text-sm sm:text-base">ศูนย์จัดการอุปกรณ์ (Cloud)</div>
+          </div>
           <div className="flex items-center gap-2 flex-wrap">
             <button onClick={() => setShowAlerts(true)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-white">แจ้งเตือนเมล</button>
             <button onClick={() => loadAdminData()} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-white">รีเฟรช</button>
@@ -328,7 +384,7 @@ export default function AdminPage() {
           <button onClick={() => setTab('users')} className={`flex-1 py-2 rounded-xl text-sm font-bold ${tab === 'users' ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}>จัดการผู้ใช้ ({usersList.length})</button>
         </div>
 
-        {tab === 'items' ? (
+        {tab === 'items' && (
           <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-3">
             <div className="flex flex-wrap justify-between gap-2">
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหารหัส, ผู้ยืม, ทะเบียน..." className="px-3 py-2 rounded-xl border text-sm w-64" />
@@ -360,33 +416,118 @@ export default function AdminPage() {
               </table>
             </div>
           </div>
-        ) : (
+        )}
+
+        {tab === 'logs' && (
           <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-3">
-            <div className="flex justify-between items-center gap-2 flex-wrap">
-              <span className="text-xs font-semibold text-slate-500">ทั้งหมด {logs.length} รายการ</span>
-              <div className="flex gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 flex-1">
+                <input
+                  value={logSearch}
+                  onChange={(e) => setLogSearch(e.target.value)}
+                  placeholder="ค้นหารหัสอุปกรณ์, ชื่อผู้ยืม, เบอร์, ทะเบียน..."
+                  className="px-3 py-2 rounded-xl border text-sm w-full sm:w-64"
+                />
+                <select
+                  value={logCategory}
+                  onChange={(e) => setLogCategory(e.target.value)}
+                  className="px-3 py-2 rounded-xl border text-sm bg-white"
+                >
+                  <option value="ทั้งหมด">ทุกหมวดหมู่</option>
+                  {logCategories.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+                <select
+                  value={logAction}
+                  onChange={(e) => setLogAction(e.target.value)}
+                  className="px-3 py-2 rounded-xl border text-sm bg-white"
+                >
+                  <option value="ทั้งหมด">ทุกประเภทรายการ</option>
+                  <option value="ยืม">ยืม</option>
+                  <option value="คืน">คืน</option>
+                </select>
+                {(logSearch || logCategory !== 'ทั้งหมด' || logAction !== 'ทั้งหมด') && (
+                  <button
+                    type="button"
+                    onClick={() => { setLogSearch(''); setLogCategory('ทั้งหมด'); setLogAction('ทั้งหมด'); }}
+                    className="px-3 py-2 rounded-xl border text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  >
+                    ล้างตัวกรอง
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedLogCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteSelectedLogs(true)}
+                    className="px-3 py-2 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700"
+                  >
+                    ลบที่เลือก ({selectedLogCount})
+                  </button>
+                )}
                 {logs.length > 0 && (
                   <button onClick={() => setConfirmClearLogs(true)} className="px-3 py-2 rounded-xl border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50">ล้างประวัติทั้งหมด</button>
                 )}
                 <button onClick={exportCsv} className="px-3 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold">Export CSV (Excel)</button>
               </div>
             </div>
+            <div className="text-xs font-semibold text-slate-500">
+              แสดง {filteredLogs.length} จากทั้งหมด {logs.length} รายการ
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead><tr className="bg-emerald-50 text-emerald-900 text-xs"><th className="p-3">เวลา</th><th className="p-3">รายการ</th><th className="p-3">อุปกรณ์</th><th className="p-3">ผู้ดำเนินการ / เบอร์โทร</th><th className="p-3">รูปถ่าย</th><th className="p-3 text-right">ลบ</th></tr></thead>
+                <thead>
+                  <tr className="bg-emerald-50 text-emerald-900 text-xs">
+                    <th className="p-3 w-8">
+                      <input
+                        type="checkbox"
+                        checked={allFilteredLogsSelected}
+                        onChange={toggleAllFilteredLogs}
+                        aria-label="เลือกทั้งหมด"
+                      />
+                    </th>
+                    <th className="p-3">เวลา</th>
+                    <th className="p-3">รายการ</th>
+                    <th className="p-3">อุปกรณ์ / หมวดหมู่</th>
+                    <th className="p-3">ผู้ดำเนินการ / เบอร์โทร</th>
+                    <th className="p-3">รูปถ่าย</th>
+                    <th className="p-3 text-right">ลบ</th>
+                  </tr>
+                </thead>
                 <tbody className="divide-y">
-                  {logs.map((l) => (
-                    <tr key={l.id}>
-                      <td className="p-3 text-xs">{new Date(l.created_at).toLocaleString('th-TH')}</td>
-                      <td className="p-3 text-xs font-bold">{l.action}</td>
-                      <td className="p-3 text-xs"><strong>{l.item_id}</strong> ({l.category})</td>
-                      <td className="p-3 text-xs">{l.person_name} {l.phone ? `• ${l.phone}` : ''}<div>{l.vehicle_no}</div></td>
-                      <td className="p-3 text-xs">{l.photo_url ? <a href={l.photo_url} target="_blank" className="text-emerald-700 font-bold underline">ดูรูป</a> : '-'}</td>
-                      <td className="p-3 text-right">
-                        <button onClick={() => deleteSingleLog(l.id)} className="px-2 py-1 rounded-lg border border-red-200 text-red-600 text-xs font-semibold hover:bg-red-50">ลบ</button>
+                  {filteredLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="p-6 text-center text-xs text-slate-400">
+                        ไม่พบประวัติยืม-คืนที่ตรงกับเงื่อนไข
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    filteredLogs.map((l) => (
+                      <tr key={l.id} className={selectedLogIds[l.id] ? 'bg-red-50/40' : ''}>
+                        <td className="p-3">
+                          <input
+                            type="checkbox"
+                            checked={!!selectedLogIds[l.id]}
+                            onChange={(e) => setSelectedLogIds((prev) => ({ ...prev, [l.id]: e.target.checked }))}
+                          />
+                        </td>
+                        <td className="p-3 text-xs whitespace-nowrap">{new Date(l.created_at).toLocaleString('th-TH')}</td>
+                        <td className="p-3 text-xs font-bold">
+                          <span className={`px-2 py-0.5 rounded-full ${l.action === 'ยืม' ? 'bg-teal-100 text-teal-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                            {l.action}
+                          </span>
+                        </td>
+                        <td className="p-3 text-xs"><strong>{l.item_id}</strong> ({l.category})</td>
+                        <td className="p-3 text-xs">{l.person_name} {l.phone ? `• ${l.phone}` : ''}<div>{l.vehicle_no}</div></td>
+                        <td className="p-3 text-xs">{l.photo_url ? <a href={l.photo_url} target="_blank" className="text-emerald-700 font-bold underline">ดูรูป</a> : '-'}</td>
+                        <td className="p-3 text-right">
+                          <button onClick={() => deleteSingleLog(l.id)} className="px-2 py-1 rounded-lg border border-red-200 text-red-600 text-xs font-semibold hover:bg-red-50">ลบ</button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -395,23 +536,9 @@ export default function AdminPage() {
 
         {tab === 'users' && (
           <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-              <div>
-                <div className="text-sm font-bold text-emerald-950">บังคับให้ผู้ใช้ล็อกอินก่อนสแกนยืม-คืนหน้าแรก</div>
-                <div className="text-xs text-emerald-800">หากเปิดใช้งาน พขร. ต้องล็อกอินด้วยอีเมล/รหัสผ่านก่อน จึงจะสแกนยืม-คืนได้</div>
-              </div>
-              <button
-                type="button"
-                onClick={toggleRequireDriverLogin}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition ${requireDriverLogin ? 'bg-emerald-600 text-white' : 'bg-white border border-slate-300 text-slate-700'}`}
-              >
-                {requireDriverLogin ? 'เปิดใช้งานอยู่ (บังคับล็อกอิน)' : 'ปิดอยู่ (สแกนได้ทันที)'}
-              </button>
-            </div>
-
             <div className="flex justify-between items-center">
-              <span className="text-xs font-semibold text-slate-500">บัญชีผู้ใช้ทั้งหมดในระบบ ({usersList.length})</span>
-              <button onClick={() => setShowAddUser(true)} className="px-3 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold">+ เพิ่มผู้ใช้ใหม่</button>
+              <span className="text-xs font-semibold text-slate-500">บัญชีผู้ดูแลระบบ (Admin) ทั้งหมด ({usersList.length})</span>
+              <button onClick={() => setShowAddUser(true)} className="px-3 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold">+ เพิ่ม Admin ใหม่</button>
             </div>
 
             <div className="overflow-x-auto">
@@ -518,6 +645,20 @@ export default function AdminPage() {
         </div>
       )}
 
+      {/* Confirm Delete Selected Logs Modal */}
+      {confirmDeleteSelectedLogs && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-4">
+            <h3 className="font-bold text-red-700">ยืนยันลบประวัติที่เลือก?</h3>
+            <p className="text-xs text-slate-600">ประวัติที่เลือกจำนวน {selectedLogCount} รายการ จะถูกลบออกจากฐานข้อมูลอย่างถาวร</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setConfirmDeleteSelectedLogs(false)} className="px-4 py-2 border rounded-xl text-xs font-bold">ยกเลิก</button>
+              <button type="button" onClick={deleteSelectedLogs} className="px-4 py-2 bg-red-600 text-white rounded-xl text-xs font-bold">ยืนยันลบที่เลือก</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Confirm Clear Logs Modal */}
       {confirmClearLogs && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print">
@@ -570,20 +711,14 @@ export default function AdminPage() {
       {showAddUser && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print">
           <form onSubmit={handleCreateUser} className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3">
-            <h3 className="font-bold text-slate-900">เพิ่มบัญชีผู้ใช้งานใหม่</h3>
+            <h3 className="font-bold text-slate-900">เพิ่มผู้ดูแลระบบ (Admin) ใหม่</h3>
             <input required value={newUserForm.fullName} onChange={(e) => setNewUserForm({ ...newUserForm, fullName: e.target.value })} placeholder="ชื่อ-นามสกุล *" className="w-full px-3 py-2 border rounded-xl text-sm" />
             <input required type="email" value={newUserForm.email} onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })} placeholder="อีเมลสำหรับเข้าสู่ระบบ *" className="w-full px-3 py-2 border rounded-xl text-sm" />
             <input required type="password" minLength={6} value={newUserForm.password} onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })} placeholder="รหัสผ่าน (6 ตัวอักษรขึ้นไป) *" className="w-full px-3 py-2 border rounded-xl text-sm" />
-            <div className="grid grid-cols-2 gap-2">
-              <input type="tel" value={newUserForm.phone} onChange={(e) => setNewUserForm({ ...newUserForm, phone: e.target.value })} placeholder="เบอร์โทร (ถ้ามี)" className="px-3 py-2 border rounded-xl text-sm" />
-              <select value={newUserForm.role} onChange={(e) => setNewUserForm({ ...newUserForm, role: e.target.value })} className="px-3 py-2 border rounded-xl text-sm bg-white">
-                <option value="driver">พขร. (Driver)</option>
-                <option value="admin">เจ้าหน้าที่ (Admin)</option>
-              </select>
-            </div>
+            <input type="tel" value={newUserForm.phone} onChange={(e) => setNewUserForm({ ...newUserForm, phone: e.target.value })} placeholder="เบอร์โทร (ถ้ามี)" className="w-full px-3 py-2 border rounded-xl text-sm" />
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setShowAddUser(false)} className="px-4 py-2 border rounded-xl text-xs font-bold">ยกเลิก</button>
-              <button type="submit" className="px-4 py-2 bg-emerald-500 text-white rounded-xl text-xs font-bold">สร้างบัญชี</button>
+              <button type="submit" className="px-4 py-2 bg-emerald-500 text-white rounded-xl text-xs font-bold">สร้างบัญชี Admin</button>
             </div>
           </form>
         </div>
