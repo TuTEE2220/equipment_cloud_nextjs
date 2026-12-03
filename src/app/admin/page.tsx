@@ -1,0 +1,594 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import QRCode from 'qrcode';
+import { supabaseBrowser } from '@/lib/supabase';
+
+const CATEGORIES = [
+  'Data Logger', 'ถังไก่', 'รองเท้าบูท', 'แฮนด์ลิฟ',
+  'ชุดกาวน์', 'ฟรอล์ย', 'แผงกั้นอุณหภูมิ', 'รถเข็น', 'ผ้าคลุมไก่', 'อุปกรณ์อื่นๆ',
+];
+
+export default function AdminPage() {
+  const [token, setToken] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [authErr, setAuthErr] = useState('');
+
+  const [tab, setTab] = useState<'items' | 'logs' | 'users'>('items');
+  const [items, setItems] = useState<any[]>([]);
+  const [logs, setLogs] = useState<any[]>([]);
+  const [alertEmails, setAlertEmails] = useState('');
+  const [usersList, setUsersList] = useState<any[]>([]);
+  const [currentUserId, setCurrentUserId] = useState('');
+  const [requireDriverLogin, setRequireDriverLogin] = useState(false);
+  const [showAddUser, setShowAddUser] = useState(false);
+  const [newUserForm, setNewUserForm] = useState({ email: '', password: '', fullName: '', phone: '', role: 'driver' });
+  const [search, setSearch] = useState('');
+  const [toastMsg, setToastMsg] = useState('');
+
+  // Add/Edit modal
+  const [editItem, setEditItem] = useState<any | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
+  const [formItem, setFormItem] = useState({ id: '', category: CATEGORIES[0], model: '', status: 'ว่าง', borrower_name: '', borrower_phone: '', vehicle_no: '', due_date: '', note: '', device_photo_url: '' });
+  const [devPhotoFile, setDevPhotoFile] = useState<File | null>(null);
+
+  // Alert settings modal
+  const [showAlerts, setShowAlerts] = useState(false);
+  const [newAlertEmail, setNewAlertEmail] = useState('');
+  const [confirmClearLogs, setConfirmClearLogs] = useState(false);
+
+  // Print A4 QR modal
+  const [showPrint, setShowPrint] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
+  const [qrMap, setQrMap] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    supabaseBrowser().auth.getSession().then(({ data }) => {
+      if (data.session?.access_token) {
+        setToken(data.session.access_token);
+        loadAdminData(data.session.access_token);
+      }
+    });
+  }, []);
+
+  function notify(msg: string) {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(''), 3200);
+  }
+
+  async function handleLogin(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthErr('');
+    const { data, error } = await supabaseBrowser().auth.signInWithPassword({ email, password });
+    if (error || !data.session) {
+      setAuthErr(error?.message || 'อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+      return;
+    }
+    setToken(data.session.access_token);
+    loadAdminData(data.session.access_token);
+  }
+
+  async function handleLogout() {
+    await supabaseBrowser().auth.signOut();
+    setToken('');
+  }
+
+  async function loadAdminData(jwt = token) {
+    try {
+      const res = await fetch('/api/admin/items', { headers: { Authorization: `Bearer ${jwt}` } });
+      const json = await res.json();
+      if (json.ok) {
+        setItems(json.items || []);
+        setLogs(json.logs || []);
+        setAlertEmails(json.alertEmails || '');
+        const uRes = await fetch('/api/admin/users', { headers: { Authorization: `Bearer ${jwt}` } });
+        const uJson = await uRes.json();
+        if (uJson.ok) {
+          setUsersList(uJson.users || []);
+          setCurrentUserId(uJson.currentUserId || '');
+          setRequireDriverLogin(!!uJson.requireDriverLogin);
+        }
+      } else {
+        notify('โหลดข้อมูลไม่สำเร็จ: ' + (json.error || res.status));
+      }
+    } catch (err: any) {
+      notify('เชื่อมต่อ API ไม่ได้: ' + (err?.message || 'error'));
+    }
+  }
+
+  async function uploadDevPhoto(file: File, id: string) {
+    const sb = supabaseBrowser();
+    const ext = file.name.split('.').pop() || 'jpg';
+    const path = `devices/${id}_${Date.now()}.${ext}`;
+    const { error } = await sb.storage.from('equipment-photos').upload(path, file, { upsert: true });
+    if (error) throw new Error(error.message);
+    return sb.storage.from('equipment-photos').getPublicUrl(path).data.publicUrl;
+  }
+
+  async function saveNewItem(e: React.FormEvent) {
+    e.preventDefault();
+    let photoUrl = '';
+    if (devPhotoFile) photoUrl = await uploadDevPhoto(devPhotoFile, formItem.id);
+    const res = await fetch('/api/admin/items', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ ...formItem, device_photo_url: photoUrl }),
+    });
+    const json = await res.json();
+    if (!json.ok) { notify(json.error); return; }
+    setShowAdd(false);
+    setDevPhotoFile(null);
+    loadAdminData();
+    notify('เพิ่มอุปกรณ์เรียบร้อย');
+  }
+
+  async function saveEditItem(e: React.FormEvent) {
+    e.preventDefault();
+    let photoUrl = formItem.device_photo_url;
+    if (devPhotoFile) photoUrl = await uploadDevPhoto(devPhotoFile, formItem.id);
+    const res = await fetch('/api/admin/items', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ ...formItem, origId: editItem.id, device_photo_url: photoUrl }),
+    });
+    const json = await res.json();
+    if (!json.ok) { notify(json.error); return; }
+    setEditItem(null);
+    setDevPhotoFile(null);
+    loadAdminData();
+    notify('บันทึกการแก้ไขแล้ว');
+  }
+
+  async function deleteItem(id: string) {
+    const res = await fetch(`/api/admin/items?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (json.ok) { setEditItem(null); loadAdminData(); notify('ลบอุปกรณ์แล้ว'); }
+  }
+
+  async function openPrintA4() {
+    const origin = window.location.origin;
+    const picks: Record<string, boolean> = {};
+    const qrs: Record<string, string> = {};
+    for (const it of items) {
+      picks[it.id] = true;
+      qrs[it.id] = await QRCode.toDataURL(`${origin}/?code=${encodeURIComponent(it.id)}`, { width: 220, margin: 1 });
+    }
+    setSelectedIds(picks);
+    setQrMap(qrs);
+    setShowPrint(true);
+  }
+
+  function getEmailArray(raw = alertEmails) {
+    return raw.split(/[\r\n,;]+/).map((s) => s.trim()).filter((s) => s && s.includes('@'));
+  }
+
+  async function persistEmails(nextList: string[], newlyAdded?: string) {
+    const joined = Array.from(new Set(nextList)).join(', ');
+    const res = await fetch('/api/admin/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ alertEmails: joined, newlyAddedEmail: newlyAdded || '' }),
+    });
+    const json = await res.json();
+    if (!json.ok) { notify(json.error || 'บันทึกไม่สำเร็จ'); return; }
+    setAlertEmails(json.alertEmails || '');
+    if (newlyAdded) {
+      if (json.welcomeSent) notify(`เพิ่ม ${newlyAdded} และส่งเมลยืนยันการเชื่อมต่อแล้ว`);
+      else if (json.welcomeError) notify(`บันทึก ${newlyAdded} แล้ว (ส่งเมลยืนยันไม่ได้: ${json.welcomeError})`);
+      else notify(`บันทึก ${newlyAdded} เข้าระบบแล้ว`);
+    } else {
+      notify('อัปเดตรายชื่ออีเมลแจ้งเตือนแล้ว');
+    }
+  }
+
+  async function handleAddAlertEmail(e: React.FormEvent) {
+    e.preventDefault();
+    const target = newAlertEmail.trim();
+    if (!target || !target.includes('@')) { notify('กรุณากรอกอีเมลให้ถูกต้อง'); return; }
+    const current = getEmailArray();
+    if (current.includes(target)) { notify('อีเมลนี้อยู่ในรายการแล้ว'); return; }
+    setNewAlertEmail('');
+    await persistEmails([...current, target], target);
+  }
+
+  async function handleRemoveAlertEmail(target: string) {
+    const next = getEmailArray().filter((e) => e !== target);
+    await persistEmails(next);
+  }
+
+  async function deleteSingleLog(id: number) {
+    const res = await fetch(`/api/admin/logs?id=${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (json.ok) { setLogs((prev) => prev.filter((l) => l.id !== id)); notify('ลบรายการประวัติแล้ว'); }
+    else notify(json.error || 'ลบไม่สำเร็จ');
+  }
+
+  async function handleCreateUser(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch('/api/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(newUserForm),
+    });
+    const json = await res.json();
+    if (!json.ok) { notify(json.error || 'สร้างผู้ใช้ไม่สำเร็จ'); return; }
+    setShowAddUser(false);
+    setNewUserForm({ email: '', password: '', fullName: '', phone: '', role: 'driver' });
+    loadAdminData();
+    notify('เพิ่มบัญชีผู้ใช้เรียบร้อยแล้ว');
+  }
+
+  async function handleDeleteUser(id: string) {
+    const res = await fetch(`/api/admin/users?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (json.ok) { setUsersList((prev) => prev.filter((u) => u.id !== id)); notify('ลบบัญชีผู้ใช้แล้ว'); }
+    else notify(json.error || 'ลบไม่สำเร็จ');
+  }
+
+  async function toggleRequireDriverLogin() {
+    const nextVal = !requireDriverLogin;
+    const res = await fetch('/api/admin/users', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ requireDriverLogin: nextVal }),
+    });
+    const json = await res.json();
+    if (json.ok) {
+      setRequireDriverLogin(!!json.requireDriverLogin);
+      notify(json.requireDriverLogin ? 'เปิดโหมดบังคับล็อกอินหน้าแรกแล้ว' : 'ปิดโหมดบังคับล็อกอินแล้ว (สแกนได้ทันที)');
+    }
+  }
+
+  async function deleteAllLogs() {
+    const res = await fetch('/api/admin/logs?all=true', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (json.ok) { setLogs([]); setConfirmClearLogs(false); notify('ล้างประวัติทั้งหมดเรียบร้อย'); }
+    else notify(json.error || 'ล้างประวัติไม่สำเร็จ');
+  }
+
+  async function testAlertNow() {
+    const res = await fetch('/api/cron/overdue', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ alertEmails }),
+    });
+    const json = await res.json();
+    notify(json.sent ? `ส่งแจ้งเตือน ${json.count} รายการไปยัง ${json.recipients} แล้ว` : (json.reason || json.error || 'ไม่สำเร็จ'));
+  }
+
+  function exportCsv() {
+    const headers = ['Tx_Code', 'Action', 'Item_ID', 'Category', 'Person_Name', 'Phone', 'Vehicle_No', 'Days', 'Due_Date', 'Photo_URL', 'Note', 'Created_At'];
+    const rows = logs.map((l) => [l.tx_code, l.action, l.item_id, l.category, l.person_name, l.phone, l.vehicle_no, l.borrow_days, l.due_date, l.photo_url, l.note, l.created_at]);
+    const csv = '\uFEFF' + [headers, ...rows].map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    a.download = `equipment_logs_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+  }
+
+  if (!token) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-emerald-50 to-green-100">
+        <form onSubmit={handleLogin} className="w-full max-w-sm bg-white rounded-2xl border border-emerald-200 p-6 shadow-xl space-y-4">
+          <h1 className="text-lg font-bold text-emerald-900">เข้าสู่ระบบเจ้าหน้าที่</h1>
+          {authErr && <div className="text-xs text-red-600 bg-red-50 p-2.5 rounded-lg">{authErr}</div>}
+          <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="อีเมลเจ้าหน้าที่" className="w-full px-3 py-2.5 rounded-xl border text-sm" />
+          <input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="รหัสผ่าน" className="w-full px-3 py-2.5 rounded-xl border text-sm" />
+          <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-500 text-white font-bold text-sm">เข้าสู่ระบบ</button>
+          <Link href="/" className="block text-center text-xs text-slate-500 hover:underline">กลับหน้าสแกน พขร.</Link>
+        </form>
+      </div>
+    );
+  }
+
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
+  const overdueItems = items.filter((i) => i.status === 'กำลังใช้งาน' && i.due_date && i.due_date < today);
+  const filteredItems = items.filter((i) => !search || `${i.id} ${i.category} ${i.model} ${i.borrower_name} ${i.vehicle_no}`.toLowerCase().includes(search.toLowerCase()));
+
+  return (
+    <div className="min-h-screen bg-emerald-50/40">
+      {toastMsg && <div className="fixed top-4 right-4 z-50 bg-emerald-600 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg no-print">{toastMsg}</div>}
+
+      <header className="bg-white border-b border-emerald-200 no-print">
+        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
+          <div className="font-bold text-emerald-900">ศูนย์จัดการอุปกรณ์ (Cloud)</div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button onClick={() => setShowAlerts(true)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-white">แจ้งเตือนเมล</button>
+            <button onClick={() => loadAdminData()} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-white">รีเฟรช</button>
+            <Link href="/" className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold">หน้าสแกน</Link>
+            <button onClick={handleLogout} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-red-600">ออก</button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-6xl mx-auto px-4 py-6 space-y-4 no-print">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="bg-white p-4 rounded-2xl border border-emerald-100"><div className="text-xs text-slate-500">ทั้งหมด</div><div className="text-2xl font-bold text-emerald-900">{items.length}</div></div>
+          <div className="bg-white p-4 rounded-2xl border border-emerald-100"><div className="text-xs text-slate-500">ว่าง</div><div className="text-2xl font-bold text-emerald-600">{items.filter((i) => i.status === 'ว่าง').length}</div></div>
+          <div className="bg-white p-4 rounded-2xl border border-emerald-100"><div className="text-xs text-slate-500">กำลังใช้งาน</div><div className="text-2xl font-bold text-teal-700">{items.filter((i) => i.status === 'กำลังใช้งาน').length}</div></div>
+          <div className="bg-white p-4 rounded-2xl border border-emerald-100"><div className="text-xs text-slate-500">เกินกำหนด</div><div className="text-2xl font-bold text-red-600">{overdueItems.length}</div></div>
+        </div>
+
+        <div className="flex gap-2 bg-white p-1.5 rounded-2xl border border-emerald-100">
+          <button onClick={() => setTab('items')} className={`flex-1 py-2 rounded-xl text-sm font-bold ${tab === 'items' ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}>รายการอุปกรณ์</button>
+          <button onClick={() => setTab('logs')} className={`flex-1 py-2 rounded-xl text-sm font-bold ${tab === 'logs' ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}>ประวัติยืม-คืน</button>
+          <button onClick={() => setTab('users')} className={`flex-1 py-2 rounded-xl text-sm font-bold ${tab === 'users' ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}>จัดการผู้ใช้ ({usersList.length})</button>
+        </div>
+
+        {tab === 'items' ? (
+          <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-3">
+            <div className="flex flex-wrap justify-between gap-2">
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหารหัส, ผู้ยืม, ทะเบียน..." className="px-3 py-2 rounded-xl border text-sm w-64" />
+              <div className="flex gap-2">
+                <button onClick={openPrintA4} className="px-3 py-2 rounded-xl border text-xs font-bold">พิมพ์สติกเกอร์ QR (A4)</button>
+                <button onClick={() => { setFormItem({ id: '', category: CATEGORIES[0], model: '', status: 'ว่าง', borrower_name: '', borrower_phone: '', vehicle_no: '', due_date: '', note: '', device_photo_url: '' }); setShowAdd(true); }} className="px-3 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold">+ เพิ่มอุปกรณ์</button>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead><tr className="bg-emerald-50 text-emerald-900 text-xs"><th className="p-3">อุปกรณ์</th><th className="p-3">สถานะ</th><th className="p-3">ผู้ยืม / เบอร์โทร / ทะเบียน</th><th className="p-3">กำหนดคืน</th><th className="p-3">จัดการ</th></tr></thead>
+                <tbody className="divide-y">
+                  {filteredItems.map((i) => {
+                    const late = i.status === 'กำลังใช้งาน' && i.due_date && i.due_date < today;
+                    return (
+                      <tr key={i.id}>
+                        <td className="p-3 flex items-center gap-2">
+                          {i.device_photo_url && <img src={i.device_photo_url} alt={i.id} className="w-9 h-9 rounded-lg object-cover border" />}
+                          <div><strong>{i.id}</strong> ({i.category})<div className="text-xs text-slate-500">{i.model}</div></div>
+                        </td>
+                        <td className="p-3"><span className={`px-2 py-0.5 rounded-full text-xs font-bold ${late ? 'bg-red-100 text-red-700' : i.status === 'ว่าง' ? 'bg-emerald-100 text-emerald-800' : 'bg-teal-100 text-teal-800'}`}>{late ? 'เกินกำหนด!' : i.status}</span></td>
+                        <td className="p-3 text-xs">{i.borrower_name ? <><strong>{i.borrower_name}</strong> • <a href={`tel:${i.borrower_phone}`} className="text-emerald-700 font-bold">{i.borrower_phone}</a><div>{i.vehicle_no}</div></> : '-'}</td>
+                        <td className="p-3 text-xs">{i.due_date || '-'}</td>
+                        <td className="p-3"><button onClick={() => { setEditItem(i); setFormItem({ ...i, due_date: i.due_date || '' }); }} className="px-2.5 py-1 rounded-lg border text-xs font-bold">แก้ไข</button></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
+          <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-3">
+            <div className="flex justify-between items-center gap-2 flex-wrap">
+              <span className="text-xs font-semibold text-slate-500">ทั้งหมด {logs.length} รายการ</span>
+              <div className="flex gap-2">
+                {logs.length > 0 && (
+                  <button onClick={() => setConfirmClearLogs(true)} className="px-3 py-2 rounded-xl border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50">ล้างประวัติทั้งหมด</button>
+                )}
+                <button onClick={exportCsv} className="px-3 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold">Export CSV (Excel)</button>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead><tr className="bg-emerald-50 text-emerald-900 text-xs"><th className="p-3">เวลา</th><th className="p-3">รายการ</th><th className="p-3">อุปกรณ์</th><th className="p-3">ผู้ดำเนินการ / เบอร์โทร</th><th className="p-3">รูปถ่าย</th><th className="p-3 text-right">ลบ</th></tr></thead>
+                <tbody className="divide-y">
+                  {logs.map((l) => (
+                    <tr key={l.id}>
+                      <td className="p-3 text-xs">{new Date(l.created_at).toLocaleString('th-TH')}</td>
+                      <td className="p-3 text-xs font-bold">{l.action}</td>
+                      <td className="p-3 text-xs"><strong>{l.item_id}</strong> ({l.category})</td>
+                      <td className="p-3 text-xs">{l.person_name} {l.phone ? `• ${l.phone}` : ''}<div>{l.vehicle_no}</div></td>
+                      <td className="p-3 text-xs">{l.photo_url ? <a href={l.photo_url} target="_blank" className="text-emerald-700 font-bold underline">ดูรูป</a> : '-'}</td>
+                      <td className="p-3 text-right">
+                        <button onClick={() => deleteSingleLog(l.id)} className="px-2 py-1 rounded-lg border border-red-200 text-red-600 text-xs font-semibold hover:bg-red-50">ลบ</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'users' && (
+          <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+              <div>
+                <div className="text-sm font-bold text-emerald-950">บังคับให้ผู้ใช้ล็อกอินก่อนสแกนยืม-คืนหน้าแรก</div>
+                <div className="text-xs text-emerald-800">หากเปิดใช้งาน พขร. ต้องล็อกอินด้วยอีเมล/รหัสผ่านก่อน จึงจะสแกนยืม-คืนได้</div>
+              </div>
+              <button
+                type="button"
+                onClick={toggleRequireDriverLogin}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition ${requireDriverLogin ? 'bg-emerald-600 text-white' : 'bg-white border border-slate-300 text-slate-700'}`}
+              >
+                {requireDriverLogin ? 'เปิดใช้งานอยู่ (บังคับล็อกอิน)' : 'ปิดอยู่ (สแกนได้ทันที)'}
+              </button>
+            </div>
+
+            <div className="flex justify-between items-center">
+              <span className="text-xs font-semibold text-slate-500">บัญชีผู้ใช้ทั้งหมดในระบบ ({usersList.length})</span>
+              <button onClick={() => setShowAddUser(true)} className="px-3 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold">+ เพิ่มผู้ใช้ใหม่</button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="bg-emerald-50 text-emerald-900 text-xs">
+                    <th className="p-3">ชื่อ-นามสกุล</th>
+                    <th className="p-3">อีเมล</th>
+                    <th className="p-3">เบอร์โทร</th>
+                    <th className="p-3">สิทธิ์</th>
+                    <th className="p-3 text-right">จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {usersList.map((u) => (
+                    <tr key={u.id}>
+                      <td className="p-3 font-semibold">{u.full_name}</td>
+                      <td className="p-3 text-xs">{u.email}</td>
+                      <td className="p-3 text-xs">{u.phone || '-'}</td>
+                      <td className="p-3 text-xs">
+                        <span className={`px-2 py-0.5 rounded-full font-bold ${u.role === 'admin' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>
+                          {u.role === 'admin' ? 'เจ้าหน้าที่ (Admin)' : 'พขร. (Driver)'}
+                        </span>
+                      </td>
+                      <td className="p-3 text-right">
+                        {u.id === currentUserId ? (
+                          <span className="text-xs text-slate-400">บัญชีปัจจุบัน</span>
+                        ) : (
+                          <button onClick={() => handleDeleteUser(u.id)} className="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50">ลบ</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Add / Edit Modals */}
+      {(showAdd || editItem) && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print">
+          <form onSubmit={editItem ? saveEditItem : saveNewItem} className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3">
+            <h3 className="font-bold">{editItem ? `แก้ไข ${editItem.id}` : 'เพิ่มอุปกรณ์ใหม่'}</h3>
+            <div className="grid grid-cols-2 gap-2">
+              <input required value={formItem.id} onChange={(e) => setFormItem({ ...formItem, id: e.target.value })} placeholder="รหัสอุปกรณ์" className="px-3 py-2 border rounded-xl text-sm uppercase" />
+              <select value={formItem.category} onChange={(e) => setFormItem({ ...formItem, category: e.target.value })} className="px-3 py-2 border rounded-xl text-sm bg-white">
+                {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </div>
+            <input required value={formItem.model} onChange={(e) => setFormItem({ ...formItem, model: e.target.value })} placeholder="ชื่อ / รุ่น" className="w-full px-3 py-2 border rounded-xl text-sm" />
+            {editItem && (
+              <select value={formItem.status} onChange={(e) => setFormItem({ ...formItem, status: e.target.value })} className="w-full px-3 py-2 border rounded-xl text-sm bg-white">
+                <option value="ว่าง">ว่าง</option><option value="กำลังใช้งาน">กำลังใช้งาน</option><option value="ส่งซ่อม">ส่งซ่อม</option>
+              </select>
+            )}
+            <input type="file" accept="image/*" onChange={(e) => setDevPhotoFile(e.target.files?.[0] || null)} className="w-full text-xs border rounded-xl p-2" />
+            <div className="flex justify-between pt-2">
+              {editItem ? <button type="button" onClick={() => deleteItem(editItem.id)} className="px-3 py-2 text-xs font-bold text-red-600">ลบ</button> : <span />}
+              <div className="flex gap-2">
+                <button type="button" onClick={() => { setShowAdd(false); setEditItem(null); }} className="px-4 py-2 border rounded-xl text-xs font-bold">ยกเลิก</button>
+                <button type="submit" className="px-4 py-2 bg-emerald-500 text-white rounded-xl text-xs font-bold">บันทึก</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Alert Email Settings Modal */}
+      {showAlerts && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4">
+            <div className="flex justify-between items-center">
+              <h3 className="font-bold text-slate-900">จัดการอีเมลแจ้งเตือนค้างคืน</h3>
+              <button type="button" onClick={() => setShowAlerts(false)} className="text-xs text-slate-500 px-2 py-1 border rounded-lg">ปิด</button>
+            </div>
+            <form onSubmit={handleAddAlertEmail} className="flex gap-2">
+              <input
+                type="email"
+                required
+                value={newAlertEmail}
+                onChange={(e) => setNewAlertEmail(e.target.value)}
+                placeholder="กรอกอีเมลที่ต้องการเพิ่ม"
+                className="flex-1 px-3 py-2 border rounded-xl text-sm"
+              />
+              <button type="submit" className="px-3.5 py-2 bg-emerald-500 text-white rounded-xl text-xs font-bold shrink-0">+ เพิ่ม &amp; ยืนยัน</button>
+            </form>
+            <div className="space-y-2 max-h-48 overflow-y-auto">
+              <div className="text-xs font-semibold text-slate-500">รายชื่ออีเมลที่บันทึกไว้ในระบบ ({getEmailArray().length}):</div>
+              {getEmailArray().length === 0 ? (
+                <div className="text-xs text-slate-400 py-3 text-center bg-slate-50 rounded-xl border border-dashed">ยังไม่มีอีเมลแจ้งเตือน</div>
+              ) : (
+                getEmailArray().map((em) => (
+                  <div key={em} className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
+                    <span className="font-semibold text-emerald-950 truncate">{em}</span>
+                    <button type="button" onClick={() => handleRemoveAlertEmail(em)} className="text-red-600 font-bold ml-2 shrink-0">ลบ</button>
+                  </div>
+                ))
+              )}
+            </div>
+            <button type="button" onClick={testAlertNow} className="w-full py-2.5 border border-red-200 text-red-600 rounded-xl text-xs font-bold hover:bg-red-50">ทดสอบส่งอีเมลแจ้งเตือนค้างคืนตอนนี้</button>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Clear Logs Modal */}
+      {confirmClearLogs && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-4">
+            <h3 className="font-bold text-red-700">ยืนยันการล้างประวัติยืม-คืนทั้งหมด?</h3>
+            <p className="text-xs text-slate-600">ประวัติการยืม-คืนทั้งหมด ({logs.length} รายการ) จะถูกลบออกจากฐานข้อมูลอย่างถาวร</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setConfirmClearLogs(false)} className="px-4 py-2 border rounded-xl text-xs font-bold">ยกเลิก</button>
+              <button type="button" onClick={deleteAllLogs} className="px-4 py-2 bg-red-600 text-white rounded-xl text-xs font-bold">ยืนยันลบทั้งหมด</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Print A4 QR Stickers Modal */}
+      {showPrint && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="p-4 border-b flex justify-between items-center no-print">
+              <strong>พิมพ์สติกเกอร์ QR (A4)</strong>
+              <div className="flex gap-2">
+                <button onClick={() => { const p: Record<string, boolean> = {}; items.forEach((i) => p[i.id] = true); setSelectedIds(p); }} className="px-2.5 py-1 border rounded-lg text-xs">เลือกทั้งหมด</button>
+                <button onClick={() => setSelectedIds({})} className="px-2.5 py-1 border rounded-lg text-xs">ไม่เลือกเลย</button>
+                <button onClick={() => window.print()} className="px-3 py-1 bg-emerald-500 text-white rounded-lg text-xs font-bold">สั่งพิมพ์ A4</button>
+                <button onClick={() => setShowPrint(false)} className="px-2.5 py-1 border rounded-lg text-xs">ปิด</button>
+              </div>
+            </div>
+            <div className="p-4 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-3 print-grid">
+              {items.map((it) => {
+                const picked = !!selectedIds[it.id];
+                return (
+                  <div
+                    key={it.id}
+                    onClick={() => setSelectedIds((prev) => ({ ...prev, [it.id]: !prev[it.id] }))}
+                    className={`relative border-2 border-dashed rounded-xl p-3 text-center cursor-pointer ${picked ? 'border-slate-400 bg-white' : 'border-slate-200 opacity-40 sticker-unselected'}`}
+                  >
+                    <input type="checkbox" checked={picked} readOnly className="absolute top-2 right-2 no-print" />
+                    <div className="text-[10px] font-bold text-emerald-800 bg-emerald-100 inline-block px-2 py-0.5 rounded-full mb-1">{it.category}</div>
+                    {qrMap[it.id] && <img src={qrMap[it.id]} alt={it.id} className="w-32 h-32 mx-auto" />}
+                    <div className="font-mono font-bold text-sm mt-1">{it.id}</div>
+                    <div className="text-[11px] text-slate-500 truncate">{it.model}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Add User Modal */}
+      {showAddUser && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print">
+          <form onSubmit={handleCreateUser} className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3">
+            <h3 className="font-bold text-slate-900">เพิ่มบัญชีผู้ใช้งานใหม่</h3>
+            <input required value={newUserForm.fullName} onChange={(e) => setNewUserForm({ ...newUserForm, fullName: e.target.value })} placeholder="ชื่อ-นามสกุล *" className="w-full px-3 py-2 border rounded-xl text-sm" />
+            <input required type="email" value={newUserForm.email} onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })} placeholder="อีเมลสำหรับเข้าสู่ระบบ *" className="w-full px-3 py-2 border rounded-xl text-sm" />
+            <input required type="password" minLength={6} value={newUserForm.password} onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })} placeholder="รหัสผ่าน (6 ตัวอักษรขึ้นไป) *" className="w-full px-3 py-2 border rounded-xl text-sm" />
+            <div className="grid grid-cols-2 gap-2">
+              <input type="tel" value={newUserForm.phone} onChange={(e) => setNewUserForm({ ...newUserForm, phone: e.target.value })} placeholder="เบอร์โทร (ถ้ามี)" className="px-3 py-2 border rounded-xl text-sm" />
+              <select value={newUserForm.role} onChange={(e) => setNewUserForm({ ...newUserForm, role: e.target.value })} className="px-3 py-2 border rounded-xl text-sm bg-white">
+                <option value="driver">พขร. (Driver)</option>
+                <option value="admin">เจ้าหน้าที่ (Admin)</option>
+              </select>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowAddUser(false)} className="px-4 py-2 border rounded-xl text-xs font-bold">ยกเลิก</button>
+              <button type="submit" className="px-4 py-2 bg-emerald-500 text-white rounded-xl text-xs font-bold">สร้างบัญชี</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
