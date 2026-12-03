@@ -31,6 +31,8 @@ export default function AdminPage() {
 
   // Alert settings modal
   const [showAlerts, setShowAlerts] = useState(false);
+  const [newAlertEmail, setNewAlertEmail] = useState('');
+  const [confirmClearLogs, setConfirmClearLogs] = useState(false);
 
   // Print A4 QR modal
   const [showPrint, setShowPrint] = useState(false);
@@ -149,14 +151,62 @@ export default function AdminPage() {
     setShowPrint(true);
   }
 
-  async function saveAlertEmails() {
+  function getEmailArray(raw = alertEmails) {
+    return raw.split(/[\r\n,;]+/).map((s) => s.trim()).filter((s) => s && s.includes('@'));
+  }
+
+  async function persistEmails(nextList: string[], newlyAdded?: string) {
+    const joined = Array.from(new Set(nextList)).join(', ');
     const res = await fetch('/api/admin/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ alertEmails }),
+      body: JSON.stringify({ alertEmails: joined, newlyAddedEmail: newlyAdded || '' }),
     });
     const json = await res.json();
-    if (json.ok) { setAlertEmails(json.alertEmails); setShowAlerts(false); notify('บันทึกรายชื่ออีเมลแล้ว'); }
+    if (!json.ok) { notify(json.error || 'บันทึกไม่สำเร็จ'); return; }
+    setAlertEmails(json.alertEmails || '');
+    if (newlyAdded) {
+      if (json.welcomeSent) notify(`เพิ่ม ${newlyAdded} และส่งเมลยืนยันการเชื่อมต่อแล้ว`);
+      else if (json.welcomeError) notify(`บันทึก ${newlyAdded} แล้ว (ส่งเมลยืนยันไม่ได้: ${json.welcomeError})`);
+      else notify(`บันทึก ${newlyAdded} เข้าระบบแล้ว`);
+    } else {
+      notify('อัปเดตรายชื่ออีเมลแจ้งเตือนแล้ว');
+    }
+  }
+
+  async function handleAddAlertEmail(e: React.FormEvent) {
+    e.preventDefault();
+    const target = newAlertEmail.trim();
+    if (!target || !target.includes('@')) { notify('กรุณากรอกอีเมลให้ถูกต้อง'); return; }
+    const current = getEmailArray();
+    if (current.includes(target)) { notify('อีเมลนี้อยู่ในรายการแล้ว'); return; }
+    setNewAlertEmail('');
+    await persistEmails([...current, target], target);
+  }
+
+  async function handleRemoveAlertEmail(target: string) {
+    const next = getEmailArray().filter((e) => e !== target);
+    await persistEmails(next);
+  }
+
+  async function deleteSingleLog(id: number) {
+    const res = await fetch(`/api/admin/logs?id=${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (json.ok) { setLogs((prev) => prev.filter((l) => l.id !== id)); notify('ลบรายการประวัติแล้ว'); }
+    else notify(json.error || 'ลบไม่สำเร็จ');
+  }
+
+  async function deleteAllLogs() {
+    const res = await fetch('/api/admin/logs?all=true', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await res.json();
+    if (json.ok) { setLogs([]); setConfirmClearLogs(false); notify('ล้างประวัติทั้งหมดเรียบร้อย'); }
+    else notify(json.error || 'ล้างประวัติไม่สำเร็จ');
   }
 
   async function testAlertNow() {
@@ -261,10 +311,18 @@ export default function AdminPage() {
           </div>
         ) : (
           <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-3">
-            <div className="flex justify-end"><button onClick={exportCsv} className="px-3 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold">Export CSV (Excel)</button></div>
+            <div className="flex justify-between items-center gap-2 flex-wrap">
+              <span className="text-xs font-semibold text-slate-500">ทั้งหมด {logs.length} รายการ</span>
+              <div className="flex gap-2">
+                {logs.length > 0 && (
+                  <button onClick={() => setConfirmClearLogs(true)} className="px-3 py-2 rounded-xl border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50">ล้างประวัติทั้งหมด</button>
+                )}
+                <button onClick={exportCsv} className="px-3 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold">Export CSV (Excel)</button>
+              </div>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead><tr className="bg-emerald-50 text-emerald-900 text-xs"><th className="p-3">เวลา</th><th className="p-3">รายการ</th><th className="p-3">อุปกรณ์</th><th className="p-3">ผู้ดำเนินการ / เบอร์โทร</th><th className="p-3">รูปถ่าย</th></tr></thead>
+                <thead><tr className="bg-emerald-50 text-emerald-900 text-xs"><th className="p-3">เวลา</th><th className="p-3">รายการ</th><th className="p-3">อุปกรณ์</th><th className="p-3">ผู้ดำเนินการ / เบอร์โทร</th><th className="p-3">รูปถ่าย</th><th className="p-3 text-right">ลบ</th></tr></thead>
                 <tbody className="divide-y">
                   {logs.map((l) => (
                     <tr key={l.id}>
@@ -273,6 +331,9 @@ export default function AdminPage() {
                       <td className="p-3 text-xs"><strong>{l.item_id}</strong> ({l.category})</td>
                       <td className="p-3 text-xs">{l.person_name} {l.phone ? `• ${l.phone}` : ''}<div>{l.vehicle_no}</div></td>
                       <td className="p-3 text-xs">{l.photo_url ? <a href={l.photo_url} target="_blank" className="text-emerald-700 font-bold underline">ดูรูป</a> : '-'}</td>
+                      <td className="p-3 text-right">
+                        <button onClick={() => deleteSingleLog(l.id)} className="px-2 py-1 rounded-lg border border-red-200 text-red-600 text-xs font-semibold hover:bg-red-50">ลบ</button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -314,13 +375,49 @@ export default function AdminPage() {
       {/* Alert Email Settings Modal */}
       {showAlerts && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-3">
-            <h3 className="font-bold">ตั้งค่าอีเมลแจ้งเตือนเกินกำหนดคืน</h3>
-            <textarea rows={3} value={alertEmails} onChange={(e) => setAlertEmails(e.target.value)} placeholder="a@company.com, b@company.com" className="w-full px-3 py-2 border rounded-xl text-sm" />
-            <button type="button" onClick={testAlertNow} className="w-full py-2 border border-red-200 text-red-600 rounded-xl text-xs font-bold">ทดสอบส่งอีเมลแจ้งเตือนค้างคืนตอนนี้</button>
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4">
+            <div className="flex justify-between items-center">
+              <h3 className="font-bold text-slate-900">จัดการอีเมลแจ้งเตือนค้างคืน</h3>
+              <button type="button" onClick={() => setShowAlerts(false)} className="text-xs text-slate-500 px-2 py-1 border rounded-lg">ปิด</button>
+            </div>
+            <form onSubmit={handleAddAlertEmail} className="flex gap-2">
+              <input
+                type="email"
+                required
+                value={newAlertEmail}
+                onChange={(e) => setNewAlertEmail(e.target.value)}
+                placeholder="กรอกอีเมลที่ต้องการเพิ่ม"
+                className="flex-1 px-3 py-2 border rounded-xl text-sm"
+              />
+              <button type="submit" className="px-3.5 py-2 bg-emerald-500 text-white rounded-xl text-xs font-bold shrink-0">+ เพิ่ม &amp; ยืนยัน</button>
+            </form>
+            <div className="space-y-2 max-h-48 overflow-y-auto">
+              <div className="text-xs font-semibold text-slate-500">รายชื่ออีเมลที่บันทึกไว้ในระบบ ({getEmailArray().length}):</div>
+              {getEmailArray().length === 0 ? (
+                <div className="text-xs text-slate-400 py-3 text-center bg-slate-50 rounded-xl border border-dashed">ยังไม่มีอีเมลแจ้งเตือน</div>
+              ) : (
+                getEmailArray().map((em) => (
+                  <div key={em} className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
+                    <span className="font-semibold text-emerald-950 truncate">{em}</span>
+                    <button type="button" onClick={() => handleRemoveAlertEmail(em)} className="text-red-600 font-bold ml-2 shrink-0">ลบ</button>
+                  </div>
+                ))
+              )}
+            </div>
+            <button type="button" onClick={testAlertNow} className="w-full py-2.5 border border-red-200 text-red-600 rounded-xl text-xs font-bold hover:bg-red-50">ทดสอบส่งอีเมลแจ้งเตือนค้างคืนตอนนี้</button>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Clear Logs Modal */}
+      {confirmClearLogs && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 no-print">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-4">
+            <h3 className="font-bold text-red-700">ยืนยันการล้างประวัติยืม-คืนทั้งหมด?</h3>
+            <p className="text-xs text-slate-600">ประวัติการยืม-คืนทั้งหมด ({logs.length} รายการ) จะถูกลบออกจากฐานข้อมูลอย่างถาวร</p>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setShowAlerts(false)} className="px-4 py-2 border rounded-xl text-xs font-bold">ปิด</button>
-              <button type="button" onClick={saveAlertEmails} className="px-4 py-2 bg-emerald-500 text-white rounded-xl text-xs font-bold">บันทึกรายชื่อ</button>
+              <button type="button" onClick={() => setConfirmClearLogs(false)} className="px-4 py-2 border rounded-xl text-xs font-bold">ยกเลิก</button>
+              <button type="button" onClick={deleteAllLogs} className="px-4 py-2 bg-red-600 text-white rounded-xl text-xs font-bold">ยืนยันลบทั้งหมด</button>
             </div>
           </div>
         </div>
