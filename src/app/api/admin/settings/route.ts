@@ -8,8 +8,8 @@ export async function POST(req: Request) {
   const body = await req.json();
   const cleaned = String(body.alertEmails || '')
     .split(/[\r\n,;]+/)
-    .map((s) => s.trim())
-    .filter((s) => s && s.includes('@'))
+    .map((s: string) => s.trim())
+    .filter((s: string) => Boolean(s && s.includes('@')))
     .join(', ');
 
   const db = supabaseAdmin();

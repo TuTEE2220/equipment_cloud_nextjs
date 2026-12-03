@@ -26,11 +26,11 @@ async function runOverdueAlert(overrideEmails?: string) {
     return { ok: true, sent: false, count: 0, reason: 'ไม่มีอุปกรณ์เกินกำหนดคืนในขณะนี้' };
   }
 
-  const rawEmails = overrideEmails !== undefined ? overrideEmails : setting?.value || '';
+  const rawEmails = String(overrideEmails !== undefined ? overrideEmails : setting?.value || '');
   const recipients = rawEmails
     .split(/[\r\n,;]+/)
-    .map((s) => s.trim())
-    .filter((s) => s && s.includes('@'));
+    .map((s: string) => s.trim())
+    .filter((s: string) => Boolean(s && s.includes('@')));
 
   if (!recipients.length) {
     return { ok: true, sent: false, count: overdue.length, reason: 'ยังไม่ได้ตั้งค่าอีเมลผู้รับแจ้งเตือน' };
@@ -43,7 +43,7 @@ async function runOverdueAlert(overrideEmails?: string) {
 
   const resend = new Resend(resendKey);
   const rowsHtml = overdue
-    .map((d) => {
+    .map((d: any) => {
       const late = diffDays(d.due_date, today);
       return `<tr>
         <td style="padding:8px;border:1px solid #cbd5e1;"><b>${d.id}</b><br/><small>${d.category} • ${d.model}</small></td>
