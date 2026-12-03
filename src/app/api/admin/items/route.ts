@@ -6,12 +6,15 @@ export async function GET(req: Request) {
   if (!user) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
 
   const db = supabaseAdmin();
-  const [{ data: items }, { data: logs }, { data: settings }] = await Promise.all([
+  const [{ data: items, error: itemsErr }, { data: logs, error: logsErr }, { data: settings }] = await Promise.all([
     db.from('items').select('*').order('id'),
     db.from('logs').select('*').order('created_at', { ascending: false }).limit(500),
     db.from('app_settings').select('*').eq('key', 'alert_emails').maybeSingle(),
   ]);
 
+  if (itemsErr || logsErr) {
+    return NextResponse.json({ ok: false, error: itemsErr?.message || logsErr?.message }, { status: 500 });
+  }
   return NextResponse.json({
     ok: true,
     items: items || [],

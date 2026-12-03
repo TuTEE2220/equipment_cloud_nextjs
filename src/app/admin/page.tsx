@@ -69,12 +69,18 @@ export default function AdminPage() {
   }
 
   async function loadAdminData(jwt = token) {
-    const res = await fetch('/api/admin/items', { headers: { Authorization: `Bearer ${jwt}` } });
-    const json = await res.json();
-    if (json.ok) {
-      setItems(json.items || []);
-      setLogs(json.logs || []);
-      setAlertEmails(json.alertEmails || '');
+    try {
+      const res = await fetch('/api/admin/items', { headers: { Authorization: `Bearer ${jwt}` } });
+      const json = await res.json();
+      if (json.ok) {
+        setItems(json.items || []);
+        setLogs(json.logs || []);
+        setAlertEmails(json.alertEmails || '');
+      } else {
+        notify('โหลดข้อมูลไม่สำเร็จ: ' + (json.error || res.status));
+      }
+    } catch (err: any) {
+      notify('เชื่อมต่อ API ไม่ได้: ' + (err?.message || 'error'));
     }
   }
 
