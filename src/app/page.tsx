@@ -1,4 +1,5 @@
 'use client';
+
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import jsQR from 'jsqr';
@@ -38,6 +39,7 @@ export default function DriverScanPage() {
   const [manualCode, setManualCode] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [camActive, setCamActive] = useState(false);
+  const [isLineBrowser, setIsLineBrowser] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [receipt, setReceipt] = useState<any>(null);
@@ -62,11 +64,33 @@ export default function DriverScanPage() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get('code');
+    const ua = navigator.userAgent || '';
+    const inLine = /Line\//i.test(ua);
+    setIsLineBrowser(inLine);
+
+    const url = new URL(window.location.href);
+    if (inLine && !url.searchParams.get('openExternalBrowser')) {
+      url.searchParams.set('openExternalBrowser', '1');
+      window.location.replace(url.toString());
+      return;
+    }
+
+    const code = url.searchParams.get('code');
     if (code) lookupItem(code, 'single');
     return () => stopLiveCam();
   }, []);
+
+  function openInExternalBrowser() {
+    const ua = navigator.userAgent || '';
+    const url = new URL(window.location.href);
+    url.searchParams.set('openExternalBrowser', '1');
+    if (/Android/i.test(ua)) {
+      const intentUrl = `intent://${url.host}${url.pathname}${url.search}#Intent;scheme=https;package=com.android.chrome;end`;
+      window.location.href = intentUrl;
+    } else {
+      window.location.href = url.toString();
+    }
+  }
 
   function extractCode(raw: string) {
     const t = raw.trim();
@@ -318,6 +342,21 @@ export default function DriverScanPage() {
       </header>
 
       <main className="max-w-lg w-full mx-auto px-4 py-6 flex-1 space-y-4">
+        {isLineBrowser && (
+          <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-2.5 shadow-sm">
+            <div className="text-sm font-bold text-amber-950">กำลังเปิดผ่านเบราว์เซอร์ใน LINE (กล้องอาจใช้งานไม่ได้)</div>
+            <p className="text-xs text-amber-900">
+              กรุณากดปุ่มด้านล่างเพื่อเปิดด้วย Chrome / Safari หรือกดปุ่ม <strong>จุด 3 จุด / แชร์</strong> มุมขวา แล้วเลือก <strong>เปิดในเบราว์เซอร์เริ่มต้น</strong>
+            </p>
+            <button
+              type="button"
+              onClick={openInExternalBrowser}
+              className="w-full py-2.5 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
+            >
+              เปิดในเบราว์เซอร์ภายนอก (Chrome / Safari)
+            </button>
+          </div>
+        )}
         {step === 'scan' && (
           <>
             <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-sm space-y-4">
@@ -386,7 +425,7 @@ export default function DriverScanPage() {
                   value={manualCode}
                   onChange={(e) => setManualCode(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && lookupItem(manualCode)}
-                  placeholder={scanMode === 'batch' ? 'พิมพ์รหัสอุปกรณ์' : ''}
+                  placeholder={scanMode === 'batch' ? 'พิมพ์รหัสเพื่ออุปกรณ์' : 'หรือพิมพ์รหัสอุปกรณ์ เช่น DL-001'}
                   className="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
                 <button
