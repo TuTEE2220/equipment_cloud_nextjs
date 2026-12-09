@@ -53,6 +53,48 @@ export async function PATCH(req: Request) {
 
   const body = await req.json();
   const origId = String(body.origId || body.id || '').trim().toUpperCase();
+
+  if (body.inspectAction === 'pass' || body.inspectAction === 'repair') {
+    const db = supabaseAdmin();
+    const { data: item, error: findErr } = await db.from('items').select('*').eq('id', origId).maybeSingle();
+    if (findErr || !item) {
+      return NextResponse.json({ ok: false, error: findErr?.message || 'ไม่พบอุปกรณ์' }, { status: 404 });
+    }
+    const isPass = body.inspectAction === 'pass';
+    const nextStatus = isPass ? 'ว่าง' : 'ส่งซ่อม';
+    const noteText = isPass
+      ? 'ตรวจรับปกติ พร้อมใช้งาน'
+      : String(body.note || '').trim() || 'พบชำรุด ส่งซ่อม';
+
+    const { error: updErr } = await db
+      .from('items')
+      .update({
+        status: nextStatus,
+        borrower_name: '',
+        borrower_phone: '',
+        vehicle_no: '',
+        due_date: null,
+        note: noteText,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', origId);
+    if (updErr) return NextResponse.json({ ok: false, error: updErr.message }, { status: 400 });
+
+    const adminName = String(user.user_metadata?.full_name || user.email || 'Admin');
+    await db.from('logs').insert({
+      tx_code: `INSP-${Date.now().toString().slice(-6)}`,
+      action: isPass ? 'ตรวจรับปกติ' : 'ตรวจรับชำรุด',
+      item_id: origId,
+      category: item.category,
+      person_name: adminName,
+      phone: '',
+      vehicle_no: '',
+      photo_url: item.photo_url || '',
+      note: noteText,
+    });
+
+    return NextResponse.json({ ok: true, status: nextStatus });
+  }
   const newId = String(body.id || origId).trim().toUpperCase();
   const status = String(body.status || 'ว่าง').trim();
   const clearHolder = status !== 'กำลังใช้งาน';
