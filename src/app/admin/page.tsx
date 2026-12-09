@@ -10,6 +10,43 @@ const CATEGORIES = [
   'ชุดกาวน์', 'ฟรอล์ย', 'แผงกั้นอุณหภูมิ', 'รถเข็น', 'ผ้าคลุมไก่', 'อุปกรณ์อื่นๆ',
 ];
 
+async function compressAdminImage(file: File, maxDim = 1280, quality = 0.8): Promise<File> {
+  if (!file.type.startsWith('image/') || file.size < 250 * 1024) return file;
+  return new Promise((resolve) => {
+    const img = new Image();
+    const objUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(objUrl);
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width >= height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) { resolve(file); return; }
+      ctx.drawImage(img, 0, 0, width, height);
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) { resolve(file); return; }
+          resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }));
+        },
+        'image/jpeg',
+        quality
+      );
+    };
+    img.onerror = () => { URL.revokeObjectURL(objUrl); resolve(file); };
+    img.src = objUrl;
+  });
+}
+
 export default function AdminPage() {
   const [token, setToken] = useState('');
   const [email, setEmail] = useState('');
@@ -37,6 +74,7 @@ export default function AdminPage() {
   const [selectedLogIds, setSelectedLogIds] = useState<Record<number, boolean>>({});
   const [confirmDeleteSelectedLogs, setConfirmDeleteSelectedLogs] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
+  const [saving, setSaving] = useState(false);
   const [liveAlert, setLiveAlert] = useState<{ title: string; detail: string; action: string } | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const lastLogIdRef = useRef<number>(0);
@@ -61,12 +99,23 @@ export default function AdminPage() {
   const [qrMap, setQrMap] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    supabaseBrowser().auth.getSession().then(({ data }) => {
+    const sb = supabaseBrowser();
+    sb.auth.getSession().then(({ data }) => {
       if (data.session?.access_token) {
         setToken(data.session.access_token);
         loadAdminData(data.session.access_token);
       }
     });
+    const { data: authListener } = sb.auth.onAuthStateChange((_event, session) => {
+      if (session?.access_token) {
+        setToken(session.access_token);
+      } else if (_event === 'SIGNED_OUT') {
+        setToken('');
+      }
+    });
+    return () => {
+      authListener.subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -195,16 +244,20 @@ export default function AdminPage() {
   }
 
   async function uploadDevPhoto(file: File, id: string) {
+    const compressed = await compressAdminImage(file);
     const sb = supabaseBrowser();
-    const ext = file.name.split('.').pop() || 'jpg';
+    const ext = compressed.name.split('.').pop() || 'jpg';
     const path = `devices/${id}_${Date.now()}.${ext}`;
-    const { error } = await sb.storage.from('equipment-photos').upload(path, file, { upsert: true });
+    const { error } = await sb.storage.from('equipment-photos').upload(path, compressed, { upsert: true });
     if (error) throw new Error(error.message);
     return sb.storage.from('equipment-photos').getPublicUrl(path).data.publicUrl;
   }
 
   async function saveNewItem(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try {
     let photoUrl = '';
     if (devPhotoFile) photoUrl = await uploadDevPhoto(devPhotoFile, formItem.id);
     const res = await fetch('/api/admin/items', {
@@ -218,10 +271,18 @@ export default function AdminPage() {
     setDevPhotoFile(null);
     loadAdminData();
     notify('เพิ่มอุปกรณ์เรียบร้อย');
+    } catch (err: any) {
+      notify(err?.message || 'บันทึกไม่สำเร็จ');
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function saveEditItem(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try {
     let photoUrl = formItem.device_photo_url;
     if (devPhotoFile) photoUrl = await uploadDevPhoto(devPhotoFile, formItem.id);
     const res = await fetch('/api/admin/items', {
@@ -235,6 +296,11 @@ export default function AdminPage() {
     setDevPhotoFile(null);
     loadAdminData();
     notify('บันทึกการแก้ไขแล้ว');
+    } catch (err: any) {
+      notify(err?.message || 'บันทึกไม่สำเร็จ');
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function deleteItem(id: string) {
@@ -266,7 +332,7 @@ export default function AdminPage() {
     const qrs: Record<string, string> = {};
     for (const it of items) {
       picks[it.id] = true;
-      qrs[it.id] = await QRCode.toDataURL(`${origin}/?code=${encodeURIComponent(it.id)}&openExternalBrowser=1`, { width: 220, margin: 1 });
+      qrs[it.id] = qrMap[it.id] || await QRCode.toDataURL(`${origin}/?code=${encodeURIComponent(it.id)}&openExternalBrowser=1`, { width: 260, margin: 1 });
     }
     setSelectedIds(picks);
     setQrMap(qrs);
@@ -1050,7 +1116,7 @@ export default function AdminPage() {
               {editItem ? <button type="button" onClick={() => deleteItem(editItem.id)} className="px-3 py-2 text-xs font-bold text-red-600">ลบ</button> : <span />}
               <div className="flex gap-2">
                 <button type="button" onClick={() => { setShowAdd(false); setEditItem(null); }} className="px-4 py-2 border rounded-xl text-xs font-bold">ยกเลิก</button>
-                <button type="submit" className="px-4 py-2 bg-emerald-500 text-white rounded-xl text-xs font-bold">บันทึก</button>
+                <button type="submit" disabled={saving} className="px-4 py-2 bg-emerald-500 text-white rounded-xl text-xs font-bold disabled:opacity-50">{saving ? 'กำลังบันทึก...' : 'บันทึก'}</button>
               </div>
             </div>
           </form>
