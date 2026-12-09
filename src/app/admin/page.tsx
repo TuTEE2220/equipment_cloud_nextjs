@@ -26,6 +26,8 @@ export default function AdminPage() {
   const [newUserForm, setNewUserForm] = useState({ email: '', password: '', fullName: '', phone: '' });
   const [search, setSearch] = useState('');
   const [itemsView, setItemsView] = useState<'grid' | 'table'>('grid');
+  const [itemCategoryFilter, setItemCategoryFilter] = useState('ทั้งหมด');
+  const [itemStatusFilter, setItemStatusFilter] = useState('ทั้งหมด');
   const [cardSlide, setCardSlide] = useState<Record<string, number>>({});
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
   const [previewMedia, setPreviewMedia] = useState<{ title: string; subtitle: string; url: string; isQr?: boolean } | null>(null);
@@ -367,46 +369,82 @@ export default function AdminPage() {
 
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
   const overdueItems = items.filter((i) => i.status === 'กำลังใช้งาน' && i.due_date && i.due_date < today);
-  const filteredItems = items.filter((i) => !search || `${i.id} ${i.category} ${i.model} ${i.borrower_name} ${i.vehicle_no}`.toLowerCase().includes(search.toLowerCase()));
+  const filteredItems = items.filter((i) => {
+    const late = i.status === 'กำลังใช้งาน' && i.due_date && i.due_date < today;
+    if (itemCategoryFilter !== 'ทั้งหมด' && i.category !== itemCategoryFilter) return false;
+    if (itemStatusFilter === 'เกินกำหนด' && !late) return false;
+    if (itemStatusFilter !== 'ทั้งหมด' && itemStatusFilter !== 'เกินกำหนด' && i.status !== itemStatusFilter) return false;
+    if (search && !`${i.id} ${i.category} ${i.model} ${i.borrower_name} ${i.vehicle_no}`.toLowerCase().includes(search.toLowerCase())) return false;
+    return true;
+  });
 
   return (
     <div className="min-h-screen bg-emerald-50/40">
       {toastMsg && <div className="fixed top-4 right-4 z-50 bg-emerald-600 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg no-print">{toastMsg}</div>}
 
-      <header className="bg-white border-b border-emerald-200 no-print">
+      <header className="bg-white/95 backdrop-blur border-b border-emerald-200 sticky top-0 z-30 shadow-sm no-print">
         <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <img src="/logo.jpg" alt="WC Phattaraporn" className="h-9 w-auto object-contain rounded" />
-            <div className="font-bold text-emerald-900 text-sm sm:text-base">ศูนย์จัดการอุปกรณ์ (Cloud)</div>
+          <div className="flex items-center gap-3 min-w-0">
+            <img src="/logo.jpg" alt="WC Phattaraporn" className="h-9 sm:h-10 w-auto object-contain rounded shrink-0" />
+            <div className="min-w-0">
+              <div className="font-bold text-emerald-950 text-sm sm:text-base truncate">ศูนย์จัดการอุปกรณ์ (Cloud)</div>
+              <div className="text-[11px] text-emerald-700 hidden sm:block">ระบบติดตามอุปกรณ์คลังสินค้า • WC Phattaraporn</div>
+            </div>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <button onClick={() => setShowAlerts(true)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-white">แจ้งเตือนเมล</button>
-            <button onClick={() => loadAdminData()} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold bg-white">รีเฟรช</button>
-            <Link href="/" className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold">หน้าสแกน</Link>
-            <button onClick={handleLogout} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-red-600">ออก</button>
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end">
+            <button onClick={() => setShowAlerts(true)} className="px-3 py-1.5 rounded-xl border border-emerald-200 text-xs font-semibold bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 transition">แจ้งเตือนเมล</button>
+            <button onClick={() => loadAdminData()} className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white hover:bg-slate-50 transition">รีเฟรช</button>
+            <Link href="/" className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition">หน้าสแกน</Link>
+            <button onClick={handleLogout} className="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 transition">ออก</button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 py-6 space-y-4 no-print">
+      <main className="max-w-6xl mx-auto px-4 py-6 space-y-5 no-print">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="bg-white p-4 rounded-2xl border border-emerald-100"><div className="text-xs text-slate-500">ทั้งหมด</div><div className="text-2xl font-bold text-emerald-900">{items.length}</div></div>
-          <div className="bg-white p-4 rounded-2xl border border-emerald-100"><div className="text-xs text-slate-500">ว่าง</div><div className="text-2xl font-bold text-emerald-600">{items.filter((i) => i.status === 'ว่าง').length}</div></div>
-          <div className="bg-white p-4 rounded-2xl border border-emerald-100"><div className="text-xs text-slate-500">กำลังใช้งาน</div><div className="text-2xl font-bold text-teal-700">{items.filter((i) => i.status === 'กำลังใช้งาน').length}</div></div>
-          <div className="bg-white p-4 rounded-2xl border border-emerald-100"><div className="text-xs text-slate-500">เกินกำหนด</div><div className="text-2xl font-bold text-red-600">{overdueItems.length}</div></div>
+          <button type="button" onClick={() => { setTab('items'); setItemStatusFilter('ทั้งหมด'); }} className="text-left bg-white p-4 rounded-2xl border border-emerald-100 shadow-sm hover:shadow transition border-l-4 border-l-emerald-500">
+            <div className="text-xs font-semibold text-slate-500">อุปกรณ์ทั้งหมด</div>
+            <div className="text-2xl sm:text-3xl font-extrabold text-emerald-950 mt-1">{items.length}</div>
+          </button>
+          <button type="button" onClick={() => { setTab('items'); setItemStatusFilter('ว่าง'); }} className="text-left bg-white p-4 rounded-2xl border border-emerald-100 shadow-sm hover:shadow transition border-l-4 border-l-green-500">
+            <div className="text-xs font-semibold text-slate-500">พร้อมใช้งาน (ว่าง)</div>
+            <div className="text-2xl sm:text-3xl font-extrabold text-emerald-600 mt-1">{items.filter((i) => i.status === 'ว่าง').length}</div>
+          </button>
+          <button type="button" onClick={() => { setTab('items'); setItemStatusFilter('กำลังใช้งาน'); }} className="text-left bg-white p-4 rounded-2xl border border-emerald-100 shadow-sm hover:shadow transition border-l-4 border-l-teal-500">
+            <div className="text-xs font-semibold text-slate-500">กำลังใช้งาน</div>
+            <div className="text-2xl sm:text-3xl font-extrabold text-teal-700 mt-1">{items.filter((i) => i.status === 'กำลังใช้งาน').length}</div>
+          </button>
+          <button type="button" onClick={() => { setTab('items'); setItemStatusFilter('เกินกำหนด'); }} className="text-left bg-white p-4 rounded-2xl border border-red-100 shadow-sm hover:shadow transition border-l-4 border-l-red-500">
+            <div className="text-xs font-semibold text-red-600 flex items-center gap-1.5">
+              {overdueItems.length > 0 && <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />}
+              เกินกำหนดคืน
+            </div>
+            <div className="text-2xl sm:text-3xl font-extrabold text-red-600 mt-1">{overdueItems.length}</div>
+          </button>
         </div>
 
-        <div className="flex gap-2 bg-white p-1.5 rounded-2xl border border-emerald-100">
-          <button onClick={() => setTab('items')} className={`flex-1 py-2 rounded-xl text-sm font-bold ${tab === 'items' ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}>รายการอุปกรณ์</button>
-          <button onClick={() => setTab('logs')} className={`flex-1 py-2 rounded-xl text-sm font-bold ${tab === 'logs' ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}>ประวัติยืม-คืน</button>
-          <button onClick={() => setTab('users')} className={`flex-1 py-2 rounded-xl text-sm font-bold ${tab === 'users' ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}>จัดการผู้ใช้ ({usersList.length})</button>
+        <div className="flex gap-1.5 bg-white p-1.5 rounded-2xl border border-emerald-100 shadow-sm">
+          <button onClick={() => setTab('items')} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'items' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>รายการอุปกรณ์ ({items.length})</button>
+          <button onClick={() => setTab('logs')} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'logs' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>ประวัติยืม-คืน ({logs.length})</button>
+          <button onClick={() => setTab('users')} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'users' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>จัดการผู้ใช้ ({usersList.length})</button>
         </div>
 
         {tab === 'items' && (
           <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-4">
-            <div className="flex flex-wrap justify-between items-center gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหารหัส, ผู้ยืม, ทะเบียน..." className="px-3 py-2 rounded-xl border text-sm w-64" />
+            <div className="flex flex-wrap justify-between items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 flex-1">
+                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหารหัส, ผู้ยืม, ทะเบียน..." className="px-3.5 py-2 rounded-xl border border-slate-200 text-sm w-full sm:w-56 focus:outline-none focus:ring-2 focus:ring-emerald-400" />
+                <select value={itemCategoryFilter} onChange={(e) => setItemCategoryFilter(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white">
+                  <option value="ทั้งหมด">ทุกหมวดหมู่</option>
+                  {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <select value={itemStatusFilter} onChange={(e) => setItemStatusFilter(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white">
+                  <option value="ทั้งหมด">ทุกสถานะ</option>
+                  <option value="ว่าง">ว่าง</option>
+                  <option value="กำลังใช้งาน">กำลังใช้งาน</option>
+                  <option value="เกินกำหนด">เกินกำหนด</option>
+                  <option value="ส่งซ่อม">ส่งซ่อม</option>
+                </select>
                 <div className="flex bg-emerald-50 p-1 rounded-xl border border-emerald-200 text-xs font-bold">
                   <button
                     type="button"
@@ -425,25 +463,27 @@ export default function AdminPage() {
                 </div>
               </div>
               <div className="flex gap-2">
-                <button onClick={openPrintA4} className="px-3 py-2 rounded-xl border text-xs font-bold">พิมพ์สติกเกอร์ QR (A4)</button>
-                <button onClick={() => { setFormItem({ id: '', category: CATEGORIES[0], model: '', status: 'ว่าง', borrower_name: '', borrower_phone: '', vehicle_no: '', due_date: '', note: '', device_photo_url: '' }); setShowAdd(true); }} className="px-3 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold">+ เพิ่มอุปกรณ์</button>
+                <button onClick={openPrintA4} className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-bold hover:bg-slate-50 transition">พิมพ์สติกเกอร์ QR (A4)</button>
+                <button onClick={() => { setFormItem({ id: '', category: CATEGORIES[0], model: '', status: 'ว่าง', borrower_name: '', borrower_phone: '', vehicle_no: '', due_date: '', note: '', device_photo_url: '' }); setShowAdd(true); }} className="px-3.5 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold hover:bg-emerald-600 shadow-sm transition">+ เพิ่มอุปกรณ์</button>
               </div>
             </div>
 
             {itemsView === 'grid' ? (
               filteredItems.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-400">ไม่พบอุปกรณ์ที่ค้นหา</div>
+                <div className="py-12 text-center text-xs text-slate-400 bg-slate-50 rounded-2xl border border-dashed border-slate-200">ไม่พบอุปกรณ์ที่ตรงกับเงื่อนไข</div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {filteredItems.map((i) => {
                     const late = i.status === 'กำลังใช้งาน' && i.due_date && i.due_date < today;
                     const slideIdx = cardSlide[i.id] ?? 0;
                     const qrSrc = qrMap[i.id] || '';
+                    const topBar = late ? 'bg-red-500' : i.status === 'ว่าง' ? 'bg-emerald-500' : i.status === 'ส่งซ่อม' ? 'bg-amber-500' : 'bg-teal-500';
                     return (
-                      <div key={i.id} className="rounded-2xl border border-emerald-200 bg-white shadow-sm overflow-hidden flex flex-col">
+                      <div key={i.id} className="rounded-2xl border border-emerald-200/80 bg-white shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col">
+                        <div className={`h-1.5 w-full ${topBar}`} />
                         {/* Swipeable / Clickable Media Slider */}
                         <div
-                          className="relative h-52 bg-slate-50 border-b border-emerald-100 overflow-hidden select-none"
+                          className="relative h-52 bg-gradient-to-b from-slate-50 to-white border-b border-emerald-100 overflow-hidden select-none"
                           onTouchStart={(e) => setTouchStartX(e.touches[0].clientX)}
                           onTouchEnd={(e) => {
                             if (touchStartX === null) return;
@@ -458,7 +498,7 @@ export default function AdminPage() {
                             style={{ transform: `translateX(-${slideIdx * 100}%)` }}
                           >
                             {/* Slide 1: Equipment Photo */}
-                            <div className="w-full h-full shrink-0 flex items-center justify-center p-2 bg-slate-50">
+                            <div className="w-full h-full shrink-0 flex items-center justify-center p-3">
                               {i.device_photo_url ? (
                                 <img
                                   src={i.device_photo_url}
@@ -468,10 +508,12 @@ export default function AdminPage() {
                                 />
                               ) : (
                                 <div className="flex flex-col items-center justify-center text-slate-400 gap-1.5">
-                                  <svg className="w-10 h-10 opacity-60" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5A2.25 2.25 0 0022.5 18.75V5.25A2.25 2.25 0 0020.25 3H3.75A2.25 2.25 0 001.5 5.25v13.5A2.25 2.25 0 003.75 21z" />
-                                  </svg>
-                                  <span className="text-[11px]">ยังไม่มีรูปอุปกรณ์</span>
+                                  <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-500">
+                                    <svg className="w-7 h-7" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5A2.25 2.25 0 0022.5 18.75V5.25A2.25 2.25 0 0020.25 3H3.75A2.25 2.25 0 001.5 5.25v13.5A2.25 2.25 0 003.75 21z" />
+                                    </svg>
+                                  </div>
+                                  <span className="text-[11px] font-medium">ยังไม่มีรูปอุปกรณ์</span>
                                 </div>
                               )}
                             </div>
@@ -484,7 +526,7 @@ export default function AdminPage() {
                                     src={qrSrc}
                                     alt={`QR ${i.id}`}
                                     onClick={() => setPreviewMedia({ title: `QR Code: ${i.id}`, subtitle: `${i.category} • ${i.model}`, url: qrSrc, isQr: true })}
-                                    className="w-36 h-36 object-contain cursor-zoom-in"
+                                    className="w-36 h-36 object-contain cursor-zoom-in rounded-lg border border-slate-100 p-1"
                                   />
                                   <span className="text-[11px] font-mono font-bold text-slate-600 mt-1">{i.id}</span>
                                 </>
@@ -498,7 +540,7 @@ export default function AdminPage() {
                           <button
                             type="button"
                             onClick={() => setCardSlide((p) => ({ ...p, [i.id]: slideIdx === 0 ? 1 : 0 }))}
-                            className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white/90 border border-slate-200 shadow flex items-center justify-center text-slate-700 hover:bg-white font-bold text-sm"
+                            className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white/95 border border-slate-200 shadow-sm flex items-center justify-center text-slate-700 hover:bg-emerald-50 font-bold text-sm"
                             title="สไลด์ก่อนหน้า"
                           >
                             ‹
@@ -506,25 +548,25 @@ export default function AdminPage() {
                           <button
                             type="button"
                             onClick={() => setCardSlide((p) => ({ ...p, [i.id]: slideIdx === 0 ? 1 : 0 }))}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white/90 border border-slate-200 shadow flex items-center justify-center text-slate-700 hover:bg-white font-bold text-sm"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white/95 border border-slate-200 shadow-sm flex items-center justify-center text-slate-700 hover:bg-emerald-50 font-bold text-sm"
                             title="สไลด์ถัดไป"
                           >
                             ›
                           </button>
 
                           {/* Slide Mode Pills */}
-                          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-1 bg-white/90 backdrop-blur px-1.5 py-0.5 rounded-full border border-slate-200 shadow-sm text-[10px] font-bold">
+                          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-1 bg-white/95 backdrop-blur px-1.5 py-0.5 rounded-full border border-slate-200 shadow-sm text-[10px] font-bold">
                             <button
                               type="button"
                               onClick={() => setCardSlide((p) => ({ ...p, [i.id]: 0 }))}
-                              className={`px-2 py-0.5 rounded-full transition ${slideIdx === 0 ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}
+                              className={`px-2.5 py-0.5 rounded-full transition ${slideIdx === 0 ? 'bg-emerald-500 text-white' : 'text-slate-600 hover:text-slate-900'}`}
                             >
                               รูปภาพ
                             </button>
                             <button
                               type="button"
                               onClick={() => setCardSlide((p) => ({ ...p, [i.id]: 1 }))}
-                              className={`px-2 py-0.5 rounded-full transition ${slideIdx === 1 ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}
+                              className={`px-2.5 py-0.5 rounded-full transition ${slideIdx === 1 ? 'bg-emerald-500 text-white' : 'text-slate-600 hover:text-slate-900'}`}
                             >
                               QR Code
                             </button>
@@ -532,46 +574,52 @@ export default function AdminPage() {
                         </div>
 
                         {/* Card Content */}
-                        <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
-                          <div className="space-y-1.5">
+                        <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                          <div className="space-y-2.5">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">{i.category}</span>
-                              <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${late ? 'bg-red-100 text-red-700' : i.status === 'ว่าง' ? 'bg-emerald-100 text-emerald-800' : 'bg-teal-100 text-teal-800'}`}>
+                              <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">{i.category}</span>
+                              <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${late ? 'bg-red-100 text-red-700' : i.status === 'ว่าง' ? 'bg-emerald-100 text-emerald-800' : i.status === 'ส่งซ่อม' ? 'bg-amber-100 text-amber-800' : 'bg-teal-100 text-teal-800'}`}>
                                 {late ? 'เกินกำหนด!' : i.status}
                               </span>
                             </div>
                             <div>
-                              <div className="font-bold text-slate-900 text-sm">{i.id}</div>
+                              <div className="font-mono font-extrabold text-slate-900 text-base tracking-tight">{i.id}</div>
                               <div className="text-xs text-slate-500 truncate">{i.model || '-'}</div>
                             </div>
                             {i.borrower_name ? (
-                              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-0.5">
-                                <div>
-                                  <strong>ผู้ยืม:</strong> {i.borrower_name}
+                              <div className={`p-3 rounded-xl border text-xs space-y-1 ${late ? 'bg-red-50/70 border-red-200' : 'bg-slate-50 border-slate-200/80'}`}>
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="font-bold text-slate-800 truncate">{i.borrower_name}</span>
                                   {i.borrower_phone && (
-                                    <> • <a href={`tel:${i.borrower_phone}`} className="text-emerald-700 font-bold">{i.borrower_phone}</a></>
+                                    <a href={`tel:${i.borrower_phone}`} className="text-emerald-700 font-bold hover:underline shrink-0">{i.borrower_phone}</a>
                                   )}
                                 </div>
-                                {i.vehicle_no && <div><strong>ทะเบียน:</strong> {i.vehicle_no}</div>}
-                                {i.due_date && <div><strong>กำหนดคืน:</strong> {i.due_date}</div>}
+                                <div className="flex items-center justify-between text-[11px] text-slate-600">
+                                  <span>ทะเบียน: <strong>{i.vehicle_no || '-'}</strong></span>
+                                  {i.due_date && (
+                                    <span className={late ? 'text-red-700 font-bold' : ''}>คืน: {i.due_date}</span>
+                                  )}
+                                </div>
                               </div>
                             ) : (
-                              <div className="text-xs text-slate-400">พร้อมใช้งานในคลัง</div>
+                              <div className="p-2.5 rounded-xl bg-emerald-50/50 border border-emerald-100 text-xs text-emerald-800 font-medium text-center">
+                                พร้อมใช้งานในคลัง
+                              </div>
                             )}
                           </div>
 
-                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                          <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
                             <button
                               type="button"
                               onClick={() => setCardSlide((p) => ({ ...p, [i.id]: slideIdx === 0 ? 1 : 0 }))}
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100"
+                              className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition"
                             >
-                              {slideIdx === 0 ? 'สลับดู QR Code' : 'สลับดูรูปอุปกรณ์'}
+                              {slideIdx === 0 ? 'ดู QR Code' : 'ดูรูปอุปกรณ์'}
                             </button>
                             <button
                               type="button"
                               onClick={() => { setEditItem(i); setFormItem({ ...i, due_date: i.due_date || '' }); }}
-                              className="px-3 py-1.5 rounded-lg border text-xs font-bold hover:bg-slate-50"
+                              className="px-3.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold hover:bg-slate-50 transition"
                             >
                               แก้ไข
                             </button>
