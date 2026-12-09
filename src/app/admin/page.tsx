@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import QRCode from 'qrcode';
 import { supabaseBrowser } from '@/lib/supabase';
@@ -37,6 +37,10 @@ export default function AdminPage() {
   const [selectedLogIds, setSelectedLogIds] = useState<Record<number, boolean>>({});
   const [confirmDeleteSelectedLogs, setConfirmDeleteSelectedLogs] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
+  const [liveAlert, setLiveAlert] = useState<{ title: string; detail: string; action: string } | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const lastLogIdRef = useRef<number>(0);
+  const soundEnabledRef = useRef<boolean>(true);
 
   // Add/Edit modal
   const [editItem, setEditItem] = useState<any | null>(null);
@@ -66,6 +70,29 @@ export default function AdminPage() {
   }, []);
 
   useEffect(() => {
+    if (!token) return;
+    const pollTimer = setInterval(() => {
+      loadAdminData(token, true);
+    }, 5000);
+
+    const sb = supabaseBrowser();
+    const channel = sb
+      .channel('admin-live-updates')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'logs' }, () => {
+        loadAdminData(token, true);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, () => {
+        loadAdminData(token, true);
+      })
+      .subscribe();
+
+    return () => {
+      clearInterval(pollTimer);
+      sb.removeChannel(channel);
+    };
+  }, [token]);
+
+  useEffect(() => {
     if (items.length === 0 || typeof window === 'undefined') return;
     const origin = window.location.origin;
     let cancelled = false;
@@ -78,6 +105,32 @@ export default function AdminPage() {
     })();
     return () => { cancelled = true; };
   }, [items]);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  function playNotifyBeep() {
+    if (!soundEnabledRef.current || typeof window === 'undefined') return;
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.09);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.28);
+    } catch {
+      // Ignore audio autoplay restrictions
+    }
+  }
 
   function notify(msg: string) {
     setToastMsg(msg);
@@ -101,25 +154,43 @@ export default function AdminPage() {
     setToken('');
   }
 
-  async function loadAdminData(jwt = token) {
+  async function loadAdminData(jwt = token, silent = false) {
+    if (!jwt) return;
     try {
-      const res = await fetch('/api/admin/items', { headers: { Authorization: `Bearer ${jwt}` } });
+      const res = await fetch('/api/admin/items', { headers: { Authorization: `Bearer ${jwt}` }, cache: 'no-store' });
       const json = await res.json();
       if (json.ok) {
-        setItems(json.items || []);
-        setLogs(json.logs || []);
-        setAlertEmails(json.alertEmails || '');
-        const uRes = await fetch('/api/admin/users', { headers: { Authorization: `Bearer ${jwt}` } });
-        const uJson = await uRes.json();
-        if (uJson.ok) {
-          setUsersList(uJson.users || []);
-          setCurrentUserId(uJson.currentUserId || '');
+        const nextLogs: any[] = json.logs || [];
+        const newest = nextLogs[0];
+        if (newest && typeof newest.id === 'number') {
+          if (lastLogIdRef.current > 0 && newest.id > lastLogIdRef.current) {
+            const newItemsCount = nextLogs.filter((l) => l.id > lastLogIdRef.current).length;
+            setLiveAlert({
+              title: `อัปเดตล่าสุด: ${newest.action} ${newest.item_id}${newItemsCount > 1 ? ` (+${newItemsCount - 1} รายการ)` : ''}`,
+              detail: `${newest.person_name || '-'}${newest.vehicle_no ? ` • ${newest.vehicle_no}` : ''}`,
+              action: newest.action,
+            });
+            playNotifyBeep();
+            setTimeout(() => setLiveAlert(null), 6500);
+          }
+          lastLogIdRef.current = newest.id;
         }
-      } else {
+        setItems(json.items || []);
+        setLogs(nextLogs);
+        setAlertEmails(json.alertEmails || '');
+        if (!silent) {
+          const uRes = await fetch('/api/admin/users', { headers: { Authorization: `Bearer ${jwt}` } });
+          const uJson = await uRes.json();
+          if (uJson.ok) {
+            setUsersList(uJson.users || []);
+            setCurrentUserId(uJson.currentUserId || '');
+          }
+        }
+      } else if (!silent) {
         notify('โหลดข้อมูลไม่สำเร็จ: ' + (json.error || res.status));
       }
     } catch (err: any) {
-      notify('เชื่อมต่อ API ไม่ได้: ' + (err?.message || 'error'));
+      if (!silent) notify('เชื่อมต่อ API ไม่ได้: ' + (err?.message || 'error'));
     }
   }
 
@@ -398,6 +469,17 @@ export default function AdminPage() {
     <div className="min-h-screen bg-emerald-50/40">
       {toastMsg && <div className="fixed top-4 right-4 z-50 bg-emerald-600 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg no-print">{toastMsg}</div>}
 
+      {liveAlert && (
+        <div className="fixed bottom-4 right-4 z-50 max-w-sm bg-white border-2 border-emerald-500 rounded-2xl p-4 shadow-2xl flex items-start gap-3 no-print animate-bounce">
+          <span className={`w-3 h-3 rounded-full mt-1 shrink-0 ${liveAlert.action === 'คืน' ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+          <div className="flex-1 min-w-0">
+            <div className="text-xs font-extrabold text-emerald-950">{liveAlert.title}</div>
+            <div className="text-[11px] text-slate-600 truncate mt-0.5">{liveAlert.detail}</div>
+          </div>
+          <button type="button" onClick={() => setLiveAlert(null)} className="text-xs text-slate-400 hover:text-slate-700 font-bold">✕</button>
+        </div>
+      )}
+
       <header className="bg-white/95 backdrop-blur border-b border-emerald-200 sticky top-0 z-30 shadow-sm no-print">
         <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
@@ -408,6 +490,15 @@ export default function AdminPage() {
             </div>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end">
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((s) => !s)}
+              className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition ${soundEnabled ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-white text-slate-500'}`}
+              title="เปิด/ปิดเสียงแจ้งเตือนอัปเดตเรียลไทม์"
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span>เรียลไทม์ {soundEnabled ? '• เสียงเปิด' : '• ปิดเสียง'}</span>
+            </button>
             <button onClick={() => setShowAlerts(true)} className="px-3 py-1.5 rounded-xl border border-emerald-200 text-xs font-semibold bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 transition">แจ้งเตือนเมล</button>
             <button onClick={() => loadAdminData()} className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white hover:bg-slate-50 transition">รีเฟรช</button>
             <Link href="/" className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition">หน้าสแกน</Link>
