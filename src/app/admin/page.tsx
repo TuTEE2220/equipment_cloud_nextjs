@@ -25,6 +25,10 @@ export default function AdminPage() {
   const [showAddUser, setShowAddUser] = useState(false);
   const [newUserForm, setNewUserForm] = useState({ email: '', password: '', fullName: '', phone: '' });
   const [search, setSearch] = useState('');
+  const [itemsView, setItemsView] = useState<'grid' | 'table'>('grid');
+  const [cardSlide, setCardSlide] = useState<Record<string, number>>({});
+  const [touchStartX, setTouchStartX] = useState<number | null>(null);
+  const [previewMedia, setPreviewMedia] = useState<{ title: string; subtitle: string; url: string; isQr?: boolean } | null>(null);
   const [logSearch, setLogSearch] = useState('');
   const [logCategory, setLogCategory] = useState('ทั้งหมด');
   const [logAction, setLogAction] = useState('ทั้งหมด');
@@ -56,6 +60,20 @@ export default function AdminPage() {
       }
     });
   }, []);
+
+  useEffect(() => {
+    if (items.length === 0 || typeof window === 'undefined') return;
+    const origin = window.location.origin;
+    let cancelled = false;
+    (async () => {
+      const qrs: Record<string, string> = {};
+      for (const it of items) {
+        qrs[it.id] = await QRCode.toDataURL(`${origin}/?code=${encodeURIComponent(it.id)}&openExternalBrowser=1`, { width: 260, margin: 1 });
+      }
+      if (!cancelled) setQrMap(qrs);
+    })();
+    return () => { cancelled = true; };
+  }, [items]);
 
   function notify(msg: string) {
     setToastMsg(msg);
@@ -385,36 +403,209 @@ export default function AdminPage() {
         </div>
 
         {tab === 'items' && (
-          <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-3">
-            <div className="flex flex-wrap justify-between gap-2">
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหารหัส, ผู้ยืม, ทะเบียน..." className="px-3 py-2 rounded-xl border text-sm w-64" />
+          <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-4">
+            <div className="flex flex-wrap justify-between items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหารหัส, ผู้ยืม, ทะเบียน..." className="px-3 py-2 rounded-xl border text-sm w-64" />
+                <div className="flex bg-emerald-50 p-1 rounded-xl border border-emerald-200 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setItemsView('grid')}
+                    className={`px-3 py-1.5 rounded-lg transition ${itemsView === 'grid' ? 'bg-emerald-500 text-white shadow-sm' : 'text-emerald-900'}`}
+                  >
+                    บล็อกการ์ด
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setItemsView('table')}
+                    className={`px-3 py-1.5 rounded-lg transition ${itemsView === 'table' ? 'bg-emerald-500 text-white shadow-sm' : 'text-emerald-900'}`}
+                  >
+                    ตาราง
+                  </button>
+                </div>
+              </div>
               <div className="flex gap-2">
                 <button onClick={openPrintA4} className="px-3 py-2 rounded-xl border text-xs font-bold">พิมพ์สติกเกอร์ QR (A4)</button>
                 <button onClick={() => { setFormItem({ id: '', category: CATEGORIES[0], model: '', status: 'ว่าง', borrower_name: '', borrower_phone: '', vehicle_no: '', due_date: '', note: '', device_photo_url: '' }); setShowAdd(true); }} className="px-3 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold">+ เพิ่มอุปกรณ์</button>
               </div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead><tr className="bg-emerald-50 text-emerald-900 text-xs"><th className="p-3">อุปกรณ์</th><th className="p-3">สถานะ</th><th className="p-3">ผู้ยืม / เบอร์โทร / ทะเบียน</th><th className="p-3">กำหนดคืน</th><th className="p-3">จัดการ</th></tr></thead>
-                <tbody className="divide-y">
+
+            {itemsView === 'grid' ? (
+              filteredItems.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">ไม่พบอุปกรณ์ที่ค้นหา</div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {filteredItems.map((i) => {
                     const late = i.status === 'กำลังใช้งาน' && i.due_date && i.due_date < today;
+                    const slideIdx = cardSlide[i.id] ?? 0;
+                    const qrSrc = qrMap[i.id] || '';
                     return (
-                      <tr key={i.id}>
-                        <td className="p-3 flex items-center gap-2">
-                          {i.device_photo_url && <img src={i.device_photo_url} alt={i.id} className="w-9 h-9 rounded-lg object-cover border" />}
-                          <div><strong>{i.id}</strong> ({i.category})<div className="text-xs text-slate-500">{i.model}</div></div>
-                        </td>
-                        <td className="p-3"><span className={`px-2 py-0.5 rounded-full text-xs font-bold ${late ? 'bg-red-100 text-red-700' : i.status === 'ว่าง' ? 'bg-emerald-100 text-emerald-800' : 'bg-teal-100 text-teal-800'}`}>{late ? 'เกินกำหนด!' : i.status}</span></td>
-                        <td className="p-3 text-xs">{i.borrower_name ? <><strong>{i.borrower_name}</strong> • <a href={`tel:${i.borrower_phone}`} className="text-emerald-700 font-bold">{i.borrower_phone}</a><div>{i.vehicle_no}</div></> : '-'}</td>
-                        <td className="p-3 text-xs">{i.due_date || '-'}</td>
-                        <td className="p-3"><button onClick={() => { setEditItem(i); setFormItem({ ...i, due_date: i.due_date || '' }); }} className="px-2.5 py-1 rounded-lg border text-xs font-bold">แก้ไข</button></td>
-                      </tr>
+                      <div key={i.id} className="rounded-2xl border border-emerald-200 bg-white shadow-sm overflow-hidden flex flex-col">
+                        {/* Swipeable / Clickable Media Slider */}
+                        <div
+                          className="relative h-52 bg-slate-50 border-b border-emerald-100 overflow-hidden select-none"
+                          onTouchStart={(e) => setTouchStartX(e.touches[0].clientX)}
+                          onTouchEnd={(e) => {
+                            if (touchStartX === null) return;
+                            const diff = touchStartX - e.changedTouches[0].clientX;
+                            if (diff > 35) setCardSlide((p) => ({ ...p, [i.id]: 1 }));
+                            else if (diff < -35) setCardSlide((p) => ({ ...p, [i.id]: 0 }));
+                            setTouchStartX(null);
+                          }}
+                        >
+                          <div
+                            className="flex h-full transition-transform duration-300 ease-out"
+                            style={{ transform: `translateX(-${slideIdx * 100}%)` }}
+                          >
+                            {/* Slide 1: Equipment Photo */}
+                            <div className="w-full h-full shrink-0 flex items-center justify-center p-2 bg-slate-50">
+                              {i.device_photo_url ? (
+                                <img
+                                  src={i.device_photo_url}
+                                  alt={i.id}
+                                  onClick={() => setPreviewMedia({ title: i.id, subtitle: `${i.category} • ${i.model}`, url: i.device_photo_url })}
+                                  className="max-h-full max-w-full object-contain rounded-xl cursor-zoom-in"
+                                />
+                              ) : (
+                                <div className="flex flex-col items-center justify-center text-slate-400 gap-1.5">
+                                  <svg className="w-10 h-10 opacity-60" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5A2.25 2.25 0 0022.5 18.75V5.25A2.25 2.25 0 0020.25 3H3.75A2.25 2.25 0 001.5 5.25v13.5A2.25 2.25 0 003.75 21z" />
+                                  </svg>
+                                  <span className="text-[11px]">ยังไม่มีรูปอุปกรณ์</span>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Slide 2: QR Code */}
+                            <div className="w-full h-full shrink-0 flex flex-col items-center justify-center p-3 bg-white">
+                              {qrSrc ? (
+                                <>
+                                  <img
+                                    src={qrSrc}
+                                    alt={`QR ${i.id}`}
+                                    onClick={() => setPreviewMedia({ title: `QR Code: ${i.id}`, subtitle: `${i.category} • ${i.model}`, url: qrSrc, isQr: true })}
+                                    className="w-36 h-36 object-contain cursor-zoom-in"
+                                  />
+                                  <span className="text-[11px] font-mono font-bold text-slate-600 mt-1">{i.id}</span>
+                                </>
+                              ) : (
+                                <span className="text-xs text-slate-400">กำลังสร้าง QR...</span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Left / Right Slide Buttons */}
+                          <button
+                            type="button"
+                            onClick={() => setCardSlide((p) => ({ ...p, [i.id]: slideIdx === 0 ? 1 : 0 }))}
+                            className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white/90 border border-slate-200 shadow flex items-center justify-center text-slate-700 hover:bg-white font-bold text-sm"
+                            title="สไลด์ก่อนหน้า"
+                          >
+                            ‹
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCardSlide((p) => ({ ...p, [i.id]: slideIdx === 0 ? 1 : 0 }))}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white/90 border border-slate-200 shadow flex items-center justify-center text-slate-700 hover:bg-white font-bold text-sm"
+                            title="สไลด์ถัดไป"
+                          >
+                            ›
+                          </button>
+
+                          {/* Slide Mode Pills */}
+                          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-1 bg-white/90 backdrop-blur px-1.5 py-0.5 rounded-full border border-slate-200 shadow-sm text-[10px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() => setCardSlide((p) => ({ ...p, [i.id]: 0 }))}
+                              className={`px-2 py-0.5 rounded-full transition ${slideIdx === 0 ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}
+                            >
+                              รูปภาพ
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCardSlide((p) => ({ ...p, [i.id]: 1 }))}
+                              className={`px-2 py-0.5 rounded-full transition ${slideIdx === 1 ? 'bg-emerald-500 text-white' : 'text-slate-600'}`}
+                            >
+                              QR Code
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Card Content */}
+                        <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">{i.category}</span>
+                              <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${late ? 'bg-red-100 text-red-700' : i.status === 'ว่าง' ? 'bg-emerald-100 text-emerald-800' : 'bg-teal-100 text-teal-800'}`}>
+                                {late ? 'เกินกำหนด!' : i.status}
+                              </span>
+                            </div>
+                            <div>
+                              <div className="font-bold text-slate-900 text-sm">{i.id}</div>
+                              <div className="text-xs text-slate-500 truncate">{i.model || '-'}</div>
+                            </div>
+                            {i.borrower_name ? (
+                              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-0.5">
+                                <div>
+                                  <strong>ผู้ยืม:</strong> {i.borrower_name}
+                                  {i.borrower_phone && (
+                                    <> • <a href={`tel:${i.borrower_phone}`} className="text-emerald-700 font-bold">{i.borrower_phone}</a></>
+                                  )}
+                                </div>
+                                {i.vehicle_no && <div><strong>ทะเบียน:</strong> {i.vehicle_no}</div>}
+                                {i.due_date && <div><strong>กำหนดคืน:</strong> {i.due_date}</div>}
+                              </div>
+                            ) : (
+                              <div className="text-xs text-slate-400">พร้อมใช้งานในคลัง</div>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => setCardSlide((p) => ({ ...p, [i.id]: slideIdx === 0 ? 1 : 0 }))}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 text-xs font-bold hover:bg-emerald-100"
+                            >
+                              {slideIdx === 0 ? 'สลับดู QR Code' : 'สลับดูรูปอุปกรณ์'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setEditItem(i); setFormItem({ ...i, due_date: i.due_date || '' }); }}
+                              className="px-3 py-1.5 rounded-lg border text-xs font-bold hover:bg-slate-50"
+                            >
+                              แก้ไข
+                            </button>
+                          </div>
+                        </div>
+                      </div>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
+                </div>
+              )
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead><tr className="bg-emerald-50 text-emerald-900 text-xs"><th className="p-3">อุปกรณ์</th><th className="p-3">สถานะ</th><th className="p-3">ผู้ยืม / เบอร์โทร / ทะเบียน</th><th className="p-3">กำหนดคืน</th><th className="p-3">จัดการ</th></tr></thead>
+                  <tbody className="divide-y">
+                    {filteredItems.map((i) => {
+                      const late = i.status === 'กำลังใช้งาน' && i.due_date && i.due_date < today;
+                      return (
+                        <tr key={i.id}>
+                          <td className="p-3 flex items-center gap-2">
+                            {i.device_photo_url && <img src={i.device_photo_url} alt={i.id} className="w-9 h-9 rounded-lg object-cover border" />}
+                            <div><strong>{i.id}</strong> ({i.category})<div className="text-xs text-slate-500">{i.model}</div></div>
+                          </td>
+                          <td className="p-3"><span className={`px-2 py-0.5 rounded-full text-xs font-bold ${late ? 'bg-red-100 text-red-700' : i.status === 'ว่าง' ? 'bg-emerald-100 text-emerald-800' : 'bg-teal-100 text-teal-800'}`}>{late ? 'เกินกำหนด!' : i.status}</span></td>
+                          <td className="p-3 text-xs">{i.borrower_name ? <><strong>{i.borrower_name}</strong> • <a href={`tel:${i.borrower_phone}`} className="text-emerald-700 font-bold">{i.borrower_phone}</a><div>{i.vehicle_no}</div></> : '-'}</td>
+                          <td className="p-3 text-xs">{i.due_date || '-'}</td>
+                          <td className="p-3"><button onClick={() => { setEditItem(i); setFormItem({ ...i, due_date: i.due_date || '' }); }} className="px-2.5 py-1 rounded-lg border text-xs font-bold">แก้ไข</button></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 
@@ -578,6 +769,31 @@ export default function AdminPage() {
           </div>
         )}
       </main>
+
+      {/* Preview Photo / QR Modal */}
+      {previewMedia && (
+        <div onClick={() => setPreviewMedia(null)} className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4 no-print">
+          <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl max-w-sm w-full p-4 space-y-3 text-center">
+            <div>
+              <div className="font-bold text-slate-900">{previewMedia.title}</div>
+              <div className="text-xs text-slate-500">{previewMedia.subtitle}</div>
+            </div>
+            <img src={previewMedia.url} alt={previewMedia.title} className="w-full max-h-80 object-contain mx-auto rounded-xl border bg-white p-2" />
+            <div className="flex gap-2 justify-center">
+              {previewMedia.isQr && (
+                <a
+                  href={previewMedia.url}
+                  download={`${previewMedia.title.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
+                  className="px-4 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold"
+                >
+                  ดาวน์โหลด QR
+                </a>
+              )}
+              <button type="button" onClick={() => setPreviewMedia(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">ปิด</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add / Edit Modals */}
       {(showAdd || editItem) && (
