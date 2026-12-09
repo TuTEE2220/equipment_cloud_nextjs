@@ -15,7 +15,6 @@ export async function POST(req: Request) {
     );
 
     const returnerName = String(body.returnerName || '').trim();
-    const condition = String(body.condition || 'ปกติ').trim();
     const photoUrl = String(body.photoUrl || '').trim();
 
     if (!itemIds.length || !returnerName || !photoUrl) {
@@ -35,11 +34,10 @@ export async function POST(req: Request) {
       }
     }
 
-    const nextStatus = condition === 'ชำรุดส่งซ่อม' ? 'ส่งซ่อม' : 'ว่าง';
     const { error: updErr } = await db
       .from('items')
       .update({
-        status: nextStatus,
+        status: 'รอตรวจรับ',
         borrower_name: '',
         borrower_phone: '',
         vehicle_no: '',
@@ -47,7 +45,7 @@ export async function POST(req: Request) {
         borrow_days: null,
         due_date: null,
         photo_url: photoUrl,
-        note: condition,
+        note: 'รอเจ้าหน้าที่ตรวจรับ',
         updated_at: new Date().toISOString(),
       })
       .in('id', itemIds);
@@ -68,7 +66,7 @@ export async function POST(req: Request) {
         borrow_days: it.borrow_days || null,
         due_date: it.due_date || null,
         photo_url: photoUrl,
-        note: condition,
+        note: 'รอเจ้าหน้าที่ตรวจรับ',
       };
     });
 
@@ -84,7 +82,6 @@ export async function POST(req: Request) {
         }),
         personName: returnerName,
         vehicleNo: (foundMap.get(itemIds[0]) as any)?.vehicle_no || '-',
-        condition,
       },
     });
   } catch (err: any) {
