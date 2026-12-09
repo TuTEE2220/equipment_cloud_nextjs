@@ -39,8 +39,13 @@ export default function DriverScanPage() {
   const [manualCode, setManualCode] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [camActive, setCamActive] = useState(false);
-  const [isLineBrowser, setIsLineBrowser] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [requireLogin, setRequireLogin] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
+  const [sessionUser, setSessionUser] = useState<any>(null);
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPass, setLoginPass] = useState('');
+  const [loginErr, setLoginErr] = useState('');
 
   const [receipt, setReceipt] = useState<any>(null);
 
@@ -64,32 +69,45 @@ export default function DriverScanPage() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    const ua = navigator.userAgent || '';
-    const inLine = /Line\//i.test(ua);
-    setIsLineBrowser(inLine);
+    Promise.all([
+      fetch('/api/config').then((r) => r.json()).catch(() => ({ requireDriverLogin: false })),
+      supabaseBrowser().auth.getSession(),
+    ]).then(([cfg, sess]) => {
+      const req = !!cfg?.requireDriverLogin;
+      const u = sess?.data?.session?.user || null;
+      setRequireLogin(req);
+      setSessionUser(u);
+      if (u?.user_metadata?.full_name) setBorrowerName(u.user_metadata.full_name);
+      if (u?.user_metadata?.phone) setBorrowerPhone(u.user_metadata.phone);
+      setAuthReady(true);
 
-    const url = new URL(window.location.href);
-    if (inLine && !url.searchParams.get('openExternalBrowser')) {
-      url.searchParams.set('openExternalBrowser', '1');
-      window.location.replace(url.toString());
-      return;
-    }
-
-    const code = url.searchParams.get('code');
-    if (code) lookupItem(code, 'single');
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get('code');
+      if (code && (!req || u)) lookupItem(code, 'single');
+    });
     return () => stopLiveCam();
   }, []);
 
-  function openInExternalBrowser() {
-    const ua = navigator.userAgent || '';
-    const url = new URL(window.location.href);
-    url.searchParams.set('openExternalBrowser', '1');
-    if (/Android/i.test(ua)) {
-      const intentUrl = `intent://${url.host}${url.pathname}${url.search}#Intent;scheme=https;package=com.android.chrome;end`;
-      window.location.href = intentUrl;
-    } else {
-      window.location.href = url.toString();
+  async function handleDriverLogin(e: React.FormEvent) {
+    e.preventDefault();
+    setLoginErr('');
+    const { data, error } = await supabaseBrowser().auth.signInWithPassword({ email: loginEmail, password: loginPass });
+    if (error || !data.user) {
+      setLoginErr(error?.message || 'อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+      return;
     }
+    setSessionUser(data.user);
+    if (data.user.user_metadata?.full_name) setBorrowerName(data.user.user_metadata.full_name);
+    if (data.user.user_metadata?.phone) setBorrowerPhone(data.user.user_metadata.phone);
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    if (code) lookupItem(code, 'single');
+  }
+
+  async function handleDriverLogout() {
+    await supabaseBrowser().auth.signOut();
+    setSessionUser(null);
+    setStep('scan');
   }
 
   function extractCode(raw: string) {
@@ -327,36 +345,38 @@ export default function DriverScanPage() {
   return (
     <div className="min-h-screen flex flex-col">
       <header className="bg-white/95 border-b border-emerald-200 sticky top-0 z-20">
-        <div className="max-w-xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <img src="/logo.jpg" alt="WC Phattaraporn" className="h-9 sm:h-10 w-auto object-contain rounded shrink-0" />
-            <div className="min-w-0">
-              <div className="font-bold text-emerald-900 text-sm sm:text-base truncate">ระบบยืม-คืนอุปกรณ์</div>
-              <div className="text-[11px] text-slate-500 truncate">สแกน QR เพื่อยืมหรือคืนทันที</div>
-            </div>
+        <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between">
+          <div>
+            <div className="font-bold text-emerald-900 text-sm sm:text-base">ระบบยืม-คืนอุปกรณ์</div>
+            <div className="text-[11px] text-slate-500">สแกน QR เพื่อยืมหรือคืนทันที (ไม่ต้องล็อกอิน)</div>
           </div>
-          <Link href="/admin" className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 shrink-0">
-            สำหรับเจ้าหน้าที่
-          </Link>
+          <div className="flex items-center gap-2">
+            {sessionUser && (
+              <button type="button" onClick={handleDriverLogout} className="px-2.5 py-1.5 rounded-lg border border-red-200 text-xs font-semibold text-red-600">
+                ออก ({sessionUser.user_metadata?.full_name || sessionUser.email})
+              </button>
+            )}
+            <Link href="/admin" className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+              สำหรับเจ้าหน้าที่
+            </Link>
+          </div>
         </div>
       </header>
 
       <main className="max-w-lg w-full mx-auto px-4 py-6 flex-1 space-y-4">
-        {isLineBrowser && (
-          <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-2.5 shadow-sm">
-            <div className="text-sm font-bold text-amber-950">กำลังเปิดผ่านเบราว์เซอร์ใน LINE (กล้องอาจใช้งานไม่ได้)</div>
-            <p className="text-xs text-amber-900">
-              กรุณากดปุ่มด้านล่างเพื่อเปิดด้วย Chrome / Safari หรือกดปุ่ม <strong>จุด 3 จุด / แชร์</strong> มุมขวา แล้วเลือก <strong>เปิดในเบราว์เซอร์เริ่มต้น</strong>
-            </p>
-            <button
-              type="button"
-              onClick={openInExternalBrowser}
-              className="w-full py-2.5 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
-            >
-              เปิดในเบราว์เซอร์ภายนอก (Chrome / Safari)
-            </button>
-          </div>
-        )}
+        {authReady && requireLogin && !sessionUser ? (
+          <form onSubmit={handleDriverLogin} className="bg-white rounded-2xl border border-emerald-200 p-6 shadow-sm space-y-4">
+            <div>
+              <h1 className="text-lg font-bold text-emerald-950">เข้าสู่ระบบเพื่อสแกนยืม-คืน</h1>
+              <p className="text-xs text-slate-500 mt-0.5">กรุณาล็อกอินด้วยบัญชีที่เจ้าหน้าที่สร้างให้</p>
+            </div>
+            {loginErr && <div className="text-xs text-red-600 bg-red-50 p-2.5 rounded-xl">{loginErr}</div>}
+            <input required type="email" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} placeholder="อีเมล" className="w-full px-3 py-2.5 rounded-xl border text-sm" />
+            <input required type="password" value={loginPass} onChange={(e) => setLoginPass(e.target.value)} placeholder="รหัสผ่าน" className="w-full px-3 py-2.5 rounded-xl border text-sm" />
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-500 text-white font-bold text-sm">เข้าสู่ระบบ</button>
+          </form>
+        ) : (
+        <>
         {step === 'scan' && (
           <>
             <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-sm space-y-4">
@@ -425,7 +445,7 @@ export default function DriverScanPage() {
                   value={manualCode}
                   onChange={(e) => setManualCode(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && lookupItem(manualCode)}
-                  placeholder={scanMode === 'batch' ? 'พิมพ์รหัสเพื่ออุปกรณ์' : 'หรือพิมพ์รหัสอุปกรณ์ เช่น DL-001'}
+                  placeholder={scanMode === 'batch' ? 'พิมพ์รหัสเพื่อเพิ่มลงตะกร้า เช่น DL-001' : 'หรือพิมพ์รหัสอุปกรณ์ เช่น DL-001'}
                   className="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
                 <button
@@ -618,6 +638,8 @@ export default function DriverScanPage() {
               เสร็จสิ้น / สแกนรายการถัดไป
             </button>
           </div>
+        )}
+        </>
         )}
       </main>
     </div>
