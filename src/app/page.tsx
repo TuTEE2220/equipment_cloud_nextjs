@@ -25,6 +25,43 @@ function nowLocalInput() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+async function compressImage(file: File, maxDim = 1280, quality = 0.78): Promise<File> {
+  if (!file.type.startsWith('image/') || file.size < 250 * 1024) return file;
+  return new Promise((resolve) => {
+    const img = new Image();
+    const objUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(objUrl);
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width >= height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) { resolve(file); return; }
+      ctx.drawImage(img, 0, 0, width, height);
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) { resolve(file); return; }
+          resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }));
+        },
+        'image/jpeg',
+        quality
+      );
+    };
+    img.onerror = () => { URL.revokeObjectURL(objUrl); resolve(file); };
+    img.src = objUrl;
+  });
+}
+
 function calcDueDate(baseStr: string, days: number) {
   const d = baseStr ? new Date(baseStr) : new Date();
   d.setDate(d.getDate() + Math.max(1, days));
@@ -73,6 +110,13 @@ export default function DriverScanPage() {
       window.location.replace(url.toString());
       return;
     }
+
+    try {
+      const saved = JSON.parse(localStorage.getItem('wc_driver_profile') || '{}');
+      if (saved.name) setBorrowerName(saved.name);
+      if (saved.phone) setBorrowerPhone(saved.phone);
+      if (saved.vehicle) setVehicleNo(saved.vehicle);
+    } catch { /* ignore */ }
 
     const code = url.searchParams.get('code');
     if (code) lookupItem(code, 'single');
@@ -244,10 +288,11 @@ export default function DriverScanPage() {
   }
 
   async function uploadToStorage(file: File, prefix: string, tag: string) {
+    const compressed = await compressImage(file);
     const sb = supabaseBrowser();
-    const ext = file.name.split('.').pop() || 'jpg';
+    const ext = compressed.name.split('.').pop() || 'jpg';
     const path = `${prefix}/${tag}_${Date.now()}.${ext}`;
-    const { error } = await sb.storage.from('equipment-photos').upload(path, file, { upsert: true });
+    const { error } = await sb.storage.from('equipment-photos').upload(path, compressed, { upsert: true });
     if (error) throw new Error('อัปโหลดรูปไม่สำเร็จ: ' + error.message);
     const { data } = sb.storage.from('equipment-photos').getPublicUrl(path);
     return data.publicUrl;
@@ -282,8 +327,14 @@ export default function DriverScanPage() {
         setStatusMsg(json.error || 'บันทึกไม่สำเร็จ');
         return;
       }
+      try {
+        localStorage.setItem('wc_driver_profile', JSON.stringify({ name: borrowerName, phone: borrowerPhone, vehicle: vehicleNo }));
+      } catch { /* ignore */ }
       setReceipt(json.receipt);
       setCart([]);
+      setPhotoFile(null);
+      if (photoPreview) URL.revokeObjectURL(photoPreview);
+      setPhotoPreview('');
       setStep('receipt');
     } catch (err: any) {
       setStatusMsg(err?.message || 'เกิดข้อผิดพลาด');
@@ -313,6 +364,9 @@ export default function DriverScanPage() {
       }
       setReceipt(json.receipt);
       setCart([]);
+      setPhotoFile(null);
+      if (photoPreview) URL.revokeObjectURL(photoPreview);
+      setPhotoPreview('');
       setStep('receipt');
     } catch (err: any) {
       setStatusMsg(err?.message || 'เกิดข้อผิดพลาด');
@@ -617,7 +671,7 @@ export default function DriverScanPage() {
               {receipt.dueDate && <div><strong>กำหนดคืน:</strong> {receipt.dueDate}</div>}
               {receipt.action === 'คืน' && <div className="text-amber-700 font-semibold">สถานะ: ส่งคืนแล้ว (รอเจ้าหน้าที่ตรวจรับ)</div>}
             </div>
-            <button onClick={() => { setStep('scan'); setManualCode(''); setCart([]); setStatusMsg(''); }} className="w-full py-2.5 rounded-xl bg-emerald-500 text-white font-bold text-sm">
+            <button onClick={() => { setStep('scan'); setManualCode(''); setCart([]); setStatusMsg(''); setPhotoFile(null); if (photoPreview) URL.revokeObjectURL(photoPreview); setPhotoPreview(''); }} className="w-full py-2.5 rounded-xl bg-emerald-500 text-white font-bold text-sm">
               เสร็จสิ้น / สแกนรายการถัดไป
             </button>
           </div>
