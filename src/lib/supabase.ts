@@ -1,11 +1,21 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const publishableKey =
   process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY ||
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 
-export const supabaseBrowser = () => createClient(url, publishableKey);
+let browserClient: SupabaseClient | null = null;
+
+export const supabaseBrowser = () => {
+  if (typeof window === 'undefined') {
+    return createClient(url, publishableKey);
+  }
+  if (!browserClient) {
+    browserClient = createClient(url, publishableKey);
+  }
+  return browserClient;
+};
 
 export const supabaseAdmin = () => {
   const secretKey =
