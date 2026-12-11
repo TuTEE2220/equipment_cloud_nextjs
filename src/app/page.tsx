@@ -86,7 +86,8 @@ export default function DriverScanPage() {
   const [borrowerPhone, setBorrowerPhone] = useState('');
   const [vehicleNo, setVehicleNo] = useState('');
   const [borrowedAt, setBorrowedAt] = useState(nowLocalInput());
-  const [borrowDays, setBorrowDays] = useState(1);
+  const [borrowDays, setBorrowDays] = useState('1');
+  const parsedBorrowDays = Math.min(30, Math.max(1, parseInt(borrowDays, 10) || 1));
 
   // Return form fields
   const [returnerName, setReturnerName] = useState('');
@@ -307,7 +308,7 @@ export default function DriverScanPage() {
     setLoading(true);
     try {
       const photoUrl = await uploadToStorage(photoFile, 'borrow', cart.map((c) => c.id).join('_').slice(0, 40));
-      const dueDate = calcDueDate(borrowedAt, borrowDays);
+      const dueDate = calcDueDate(borrowedAt, parsedBorrowDays);
       const res = await fetch('/api/borrow', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -317,7 +318,7 @@ export default function DriverScanPage() {
           borrowerPhone,
           vehicleNo,
           borrowedAt,
-          borrowDays,
+          borrowDays: parsedBorrowDays,
           dueDate,
           photoUrl,
         }),
@@ -592,11 +593,41 @@ export default function DriverScanPage() {
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">ยืมกี่วัน *</label>
-                    <input required type="number" min={1} max={30} value={borrowDays} onChange={(e) => setBorrowDays(Number(e.target.value) || 1)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setBorrowDays(String(Math.max(1, parsedBorrowDays - 1)))}
+                        className="w-9 h-9 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-base shrink-0"
+                        aria-label="ลดจำนวนวัน"
+                      >−</button>
+                      <input
+                        required
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        value={borrowDays}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onChange={(e) => {
+                          const raw = e.target.value.replace(/\D/g, '').slice(0, 2);
+                          setBorrowDays(raw);
+                        }}
+                        onBlur={() => {
+                          const n = parseInt(borrowDays, 10);
+                          setBorrowDays(String(Math.min(30, Math.max(1, isNaN(n) ? 1 : n))));
+                        }}
+                        className="w-full min-w-0 px-2 py-2 rounded-xl border border-slate-300 text-sm text-center font-semibold"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setBorrowDays(String(Math.min(30, parsedBorrowDays + 1)))}
+                        className="w-9 h-9 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-base shrink-0"
+                        aria-label="เพิ่มจำนวนวัน"
+                      >+</button>
+                    </div>
                   </div>
                 </div>
                 <div className="text-xs bg-emerald-50 text-emerald-900 border border-emerald-200 rounded-xl p-2.5">
-                  กำหนดคืน: <strong>{calcDueDate(borrowedAt, borrowDays)}</strong> (หากเกินกำหนด เจ้าหน้าที่จะติดต่อกลับ)
+                  กำหนดคืน: <strong>{calcDueDate(borrowedAt, parsedBorrowDays)}</strong> (หากเกินกำหนด เจ้าหน้าที่จะติดต่อกลับ)
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
