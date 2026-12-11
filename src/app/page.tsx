@@ -235,7 +235,7 @@ export default function DriverScanPage() {
   function prepareFormFromItems(selected: EquipmentItem[]) {
     setCart(selected);
     setBorrowedAt(nowLocalInput());
-    setBorrowDays(1);
+    setBorrowDays('1');
     setReturnerName(selected[0]?.borrower_name || '');
     setPhotoFile(null);
     setPhotoPreview('');
