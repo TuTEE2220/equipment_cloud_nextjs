@@ -53,7 +53,20 @@ export default function AdminPage() {
   const [password, setPassword] = useState('');
   const [authErr, setAuthErr] = useState('');
 
-  const [tab, setTab] = useState<'items' | 'logs' | 'users'>('items');
+  const [tab, setTab] = useState<'items' | 'logs' | 'ai' | 'users'>('items');
+  // AI Chat with Data & Predictive Maintenance states
+  const [aiQuestion, setAiQuestion] = useState('');
+  const [aiChatLoading, setAiChatLoading] = useState(false);
+  const [aiMessages, setAiMessages] = useState<Array<{ role: 'user' | 'ai'; text: string }>>([
+    { role: 'ai', text: 'สวัสดีครับ ผมคือผู้ช่วย AI คลังอุปกรณ์ WC Phattaraporn พิมพ์ถามข้อมูลยืม-คืน ของค้างคืน หรือสรุปอุปกรณ์ส่งซ่อมได้เลยครับ' },
+  ]);
+  const [maintLoading, setMaintLoading] = useState(false);
+  const [maintSummary, setMaintSummary] = useState('');
+  const [maintRows, setMaintRows] = useState<Array<{
+    id: string; category: string; model: string; status: string;
+    borrowCount: number; totalDays: number; repairCount: number;
+    lastUsedAt: string; risk: string; reason: string;
+  }>>([]);
   const [items, setItems] = useState<any[]>([]);
   const [logs, setLogs] = useState<any[]>([]);
   const [alertEmails, setAlertEmails] = useState('');
@@ -196,6 +209,48 @@ export default function AdminPage() {
     }
     setToken(data.session.access_token);
     loadAdminData(data.session.access_token);
+  }
+
+  async function loadMaintenance(jwt = token) {
+    if (!jwt) return;
+    setMaintLoading(true);
+    try {
+      const res = await fetch('/api/ai/maintenance', { headers: { Authorization: `Bearer ${jwt}` }, cache: 'no-store' });
+      const json = await res.json();
+      if (json.ok) {
+        setMaintRows(json.rows || []);
+        setMaintSummary(json.summary || '');
+      }
+    } catch {
+      // ignore
+    } finally {
+      setMaintLoading(false);
+    }
+  }
+
+  async function askAdminAi(qText?: string) {
+    const q = (qText ?? aiQuestion).trim();
+    if (!q || aiChatLoading || !token) return;
+    setAiQuestion('');
+    setAiMessages((prev) => [...prev, { role: 'user', text: q }]);
+    setAiChatLoading(true);
+    try {
+      const res = await fetch('/api/ai/admin-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ question: q }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setAiMessages((prev) => [...prev, { role: 'ai', text: `ไม่สามารถตอบได้: ${json.error || 'เกิดข้อผิดพลาด'}` }]);
+        return;
+      }
+      setAiMessages((prev) => [...prev, { role: 'ai', text: json.answer }]);
+    } catch (err: any) {
+      setAiMessages((prev) => [...prev, { role: 'ai', text: `เชื่อมต่อ AI ไม่สำเร็จ: ${err?.message || 'error'}` }]);
+    } finally {
+      setAiChatLoading(false);
+    }
   }
 
   async function handleLogout() {
@@ -606,6 +661,7 @@ export default function AdminPage() {
         <div className="flex gap-1.5 bg-white p-1.5 rounded-2xl border border-emerald-100 shadow-sm">
           <button onClick={() => setTab('items')} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'items' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>รายการอุปกรณ์ ({items.length})</button>
           <button onClick={() => setTab('logs')} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'logs' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>ประวัติยืม-คืน ({logs.length})</button>
+          <button onClick={() => { setTab('ai'); if (maintRows.length === 0) loadMaintenance(); }} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'ai' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>ผู้ช่วย AI</button>
           <button onClick={() => setTab('users')} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'users' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>จัดการผู้ใช้ ({usersList.length})</button>
         </div>
 
@@ -998,6 +1054,136 @@ export default function AdminPage() {
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'ai' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* Feature 2: AI Chat with Data */}
+            <div className="lg:col-span-6 bg-white rounded-2xl border border-emerald-100 p-4 space-y-3 shadow-sm">
+              <div>
+                <h2 className="font-bold text-emerald-950 text-sm sm:text-base">AI ผู้ช่วยสรุปรายงานคลัง (ถาม-ตอบข้อมูลจริง)</h2>
+                <p className="text-xs text-slate-500">พิมพ์ถามเป็นภาษาไทย ระบบจะดึงข้อมูลล่าสุดจาก Supabase มาวิเคราะห์ให้ทันที</p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'สรุปอุปกรณ์เกินกำหนดคืนทั้งหมดพร้อมเบอร์โทร',
+                  'เดือนนี้ใครคืน Data Logger บ่อยหรือช้าที่สุด',
+                  'สรุปรายการส่งซ่อมและอุปกรณ์ที่รอตรวจรับตอนนี้',
+                  'ตอนนี้เหลือ Data Logger ว่างกี่ตัว รหัสอะไรบ้าง',
+                ].map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => askAdminAi(q)}
+                    disabled={aiChatLoading}
+                    className="px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[11px] font-semibold text-emerald-800 transition"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 h-80 overflow-y-auto space-y-2.5">
+                {aiMessages.map((m, idx) => (
+                  <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                    <div className={`max-w-[88%] rounded-2xl px-3.5 py-2 text-xs sm:text-sm whitespace-pre-wrap ${
+                      m.role === 'user'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white border border-slate-200 text-slate-800'
+                    }`}>
+                      {m.text}
+                    </div>
+                  </div>
+                ))}
+                {aiChatLoading && (
+                  <div className="text-xs text-emerald-700 font-semibold animate-pulse">AI กำลังวิเคราะห์ข้อมูลจากฐานข้อมูล...</div>
+                )}
+              </div>
+              <form
+                onSubmit={(e) => { e.preventDefault(); askAdminAi(); }}
+                className="flex gap-2"
+              >
+                <input
+                  value={aiQuestion}
+                  onChange={(e) => setAiQuestion(e.target.value)}
+                  placeholder="พิมพ์คำถาม เช่น สรุปยอดยืมสัปดาห์นี้..."
+                  className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                />
+                <button
+                  type="submit"
+                  disabled={aiChatLoading || !aiQuestion.trim()}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs sm:text-sm font-bold shrink-0"
+                >
+                  ถาม AI
+                </button>
+              </form>
+            </div>
+
+            {/* Feature 3: AI Predictive Maintenance */}
+            <div className="lg:col-span-6 bg-white rounded-2xl border border-emerald-100 p-4 space-y-3 shadow-sm">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-bold text-emerald-950 text-sm sm:text-base">AI วิเคราะห์รอบดูแลรักษา &amp; แบตเตอรี่</h2>
+                  <p className="text-xs text-slate-500">จัดลำดับความเสี่ยงจากจำนวนรอบยืม วันใช้งานสะสม และประวัติส่งซ่อม</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadMaintenance()}
+                  disabled={maintLoading}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold text-emerald-800 shrink-0"
+                >
+                  {maintLoading ? 'กำลังวิเคราะห์...' : 'วิเคราะห์ใหม่'}
+                </button>
+              </div>
+
+              {maintSummary && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 whitespace-pre-wrap">
+                  <div className="font-bold text-emerald-800 mb-1">คำแนะนำจาก AI:</div>
+                  {maintSummary}
+                </div>
+              )}
+
+              <div className="overflow-x-auto max-h-96 overflow-y-auto border border-slate-100 rounded-xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-emerald-50 text-emerald-900">
+                    <tr>
+                      <th className="p-2.5">รหัส / หมวด</th>
+                      <th className="p-2.5 text-center">ยืม/วัน</th>
+                      <th className="p-2.5 text-center">ซ่อม</th>
+                      <th className="p-2.5">ความเสี่ยง &amp; คำแนะนำ</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {maintRows.length === 0 ? (
+                      <tr><td colSpan={4} className="p-6 text-center text-slate-400">{maintLoading ? 'กำลังประมวลผล...' : 'กด "วิเคราะห์ใหม่" เพื่อดูผล'}</td></tr>
+                    ) : (
+                      maintRows.map((r) => (
+                        <tr key={r.id} className="hover:bg-slate-50">
+                          <td className="p-2.5">
+                            <div className="font-mono font-bold text-slate-900">{r.id}</div>
+                            <div className="text-[11px] text-slate-500">{r.category}</div>
+                          </td>
+                          <td className="p-2.5 text-center font-semibold">
+                            {r.borrowCount} ครั้ง<div className="text-[10px] text-slate-500">{r.totalDays} วัน</div>
+                          </td>
+                          <td className="p-2.5 text-center font-bold text-rose-600">{r.repairCount}</td>
+                          <td className="p-2.5">
+                            <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold mb-1 ${
+                              r.risk === 'สูง' ? 'bg-rose-100 text-rose-700' :
+                              r.risk === 'ปานกลาง' ? 'bg-amber-100 text-amber-800' :
+                              'bg-emerald-100 text-emerald-700'
+                            }`}>
+                              ความเสี่ยง: {r.risk}
+                            </span>
+                            <div className="text-[11px] text-slate-700">{r.reason}</div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}

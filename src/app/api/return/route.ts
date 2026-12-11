@@ -16,6 +16,7 @@ export async function POST(req: Request) {
 
     const returnerName = String(body.returnerName || '').trim();
     const photoUrl = String(body.photoUrl || '').trim();
+    const aiNote = String(body.aiNote || '').trim();
 
     if (!itemIds.length || !returnerName || !photoUrl) {
       return NextResponse.json({ ok: false, error: 'กรุณากรอกชื่อผู้คืนและถ่ายรูปอุปกรณ์' }, { status: 400 });
@@ -34,27 +35,63 @@ export async function POST(req: Request) {
       }
     }
 
-    const { error: updErr } = await db
-      .from('items')
-      .update({
-        status: 'รอตรวจรับ',
-        borrower_name: '',
-        borrower_phone: '',
-        vehicle_no: '',
-        borrowed_at: null,
-        borrow_days: null,
-        due_date: null,
-        photo_url: photoUrl,
-        note: 'รอเจ้าหน้าที่ตรวจรับ',
-        updated_at: new Date().toISOString(),
-      })
-      .in('id', itemIds);
+    const dataLoggerIds: string[] = [];
+    const generalIds: string[] = [];
+    for (const id of itemIds) {
+      const it: any = foundMap.get(id);
+      if (String(it.category || '').toLowerCase().includes('data logger')) {
+        dataLoggerIds.push(id);
+      } else {
+        generalIds.push(id);
+      }
+    }
 
-    if (updErr) return NextResponse.json({ ok: false, error: updErr.message }, { status: 500 });
+    const nowIso = new Date().toISOString();
+    const dlNote = aiNote ? `รอเจ้าหน้าที่ตรวจรับ • ${aiNote}` : 'รอเจ้าหน้าที่ตรวจรับ';
+    const genNote = aiNote ? `คืนอัตโนมัติ (พร้อมใช้งาน) • ${aiNote}` : 'คืนอัตโนมัติ (พร้อมใช้งาน)';
+
+    if (dataLoggerIds.length > 0) {
+      const { error: updErr } = await db
+        .from('items')
+        .update({
+          status: 'รอตรวจรับ',
+          borrower_name: '',
+          borrower_phone: '',
+          vehicle_no: '',
+          borrowed_at: null,
+          borrow_days: null,
+          due_date: null,
+          photo_url: photoUrl,
+          note: dlNote,
+          updated_at: nowIso,
+        })
+        .in('id', dataLoggerIds);
+      if (updErr) return NextResponse.json({ ok: false, error: updErr.message }, { status: 500 });
+    }
+
+    if (generalIds.length > 0) {
+      const { error: updErr } = await db
+        .from('items')
+        .update({
+          status: 'ว่าง',
+          borrower_name: '',
+          borrower_phone: '',
+          vehicle_no: '',
+          borrowed_at: null,
+          borrow_days: null,
+          due_date: null,
+          photo_url: photoUrl,
+          note: genNote,
+          updated_at: nowIso,
+        })
+        .in('id', generalIds);
+      if (updErr) return NextResponse.json({ ok: false, error: updErr.message }, { status: 500 });
+    }
 
     const baseTs = Date.now().toString().slice(-6);
     const logRows = itemIds.map((id, idx) => {
       const it: any = foundMap.get(id);
+      const isDl = dataLoggerIds.includes(id);
       return {
         tx_code: itemIds.length > 1 ? `TX-${baseTs}-${idx + 1}` : `TX-${baseTs}`,
         action: 'คืน',
@@ -66,7 +103,7 @@ export async function POST(req: Request) {
         borrow_days: it.borrow_days || null,
         due_date: it.due_date || null,
         photo_url: photoUrl,
-        note: 'รอเจ้าหน้าที่ตรวจรับ',
+        note: isDl ? dlNote : genNote,
       };
     });
 

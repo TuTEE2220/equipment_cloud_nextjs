@@ -96,6 +96,21 @@ export default function DriverScanPage() {
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState('');
 
+  // AI Feature 1: Vision Return Inspection
+  const [aiInspecting, setAiInspecting] = useState(false);
+  const [aiInspectResult, setAiInspectResult] = useState<{
+    isClear: boolean;
+    matchesEquipment: boolean;
+    detectedCode: string;
+    condition: string;
+    summary: string;
+  } | null>(null);
+  const [aiInspectErr, setAiInspectErr] = useState('');
+
+  // AI Feature 4: OCR Auto-Fill (License plate / Job sheet)
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [ocrMsg, setOcrMsg] = useState('');
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -239,6 +254,9 @@ export default function DriverScanPage() {
     setReturnerName(selected[0]?.borrower_name || '');
     setPhotoFile(null);
     setPhotoPreview('');
+    setAiInspectResult(null);
+    setAiInspectErr('');
+    setOcrMsg('');
     setStatusMsg('');
     setStep('form');
   }
@@ -299,6 +317,76 @@ export default function DriverScanPage() {
     return data.publicUrl;
   }
 
+  async function fileToBase64(file: File): Promise<{ base64: string; mimeType: string }> {
+    const compressed = await compressImage(file, 1024, 0.78);
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        resolve({ base64: res, mimeType: compressed.type || 'image/jpeg' });
+      };
+      reader.onerror = () => reject(new Error('อ่านไฟล์รูปไม่สำเร็จ'));
+      reader.readAsDataURL(compressed);
+    });
+  }
+
+  async function runReturnAiInspect(file: File) {
+    setAiInspecting(true);
+    setAiInspectResult(null);
+    setAiInspectErr('');
+    try {
+      const { base64, mimeType } = await fileToBase64(file);
+      const res = await fetch('/api/ai/inspect-return', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: base64,
+          mimeType,
+          expectedIds: cart.map((c) => c.id),
+          categories: cart.map((c) => c.category),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setAiInspectErr(json.error || 'AI ตรวจรูปไม่สำเร็จ');
+        return;
+      }
+      setAiInspectResult(json.result);
+    } catch (err: any) {
+      setAiInspectErr(err?.message || 'เชื่อมต่อ AI ไม่สำเร็จ');
+    } finally {
+      setAiInspecting(false);
+    }
+  }
+
+  async function handleOcrScan(file: File) {
+    setOcrLoading(true);
+    setOcrMsg('');
+    try {
+      const { base64, mimeType } = await fileToBase64(file);
+      const res = await fetch('/api/ai/ocr-fill', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: base64, mimeType }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setOcrMsg(json.error || 'ไม่สามารถอ่านข้อมูลจากรูปได้');
+        return;
+      }
+      const r = json.result || {};
+      const filled: string[] = [];
+      if (r.vehicleNo) { setVehicleNo(r.vehicleNo); filled.push(`ทะเบียน ${r.vehicleNo}`); }
+      if (r.personName && !borrowerName.trim()) { setBorrowerName(r.personName); filled.push(`ชื่อ ${r.personName}`); }
+      if (r.phone && !borrowerPhone.trim()) { setBorrowerPhone(r.phone); filled.push(`โทร ${r.phone}`); }
+      setOcrMsg(filled.length ? `AI เติมให้อัตโนมัติ: ${filled.join(', ')}` : (r.note || 'ไม่พบเลขทะเบียนหรือชื่อในรูป กรุณากรอกเอง'));
+    } catch (err: any) {
+      setOcrMsg(err?.message || 'สแกน OCR ไม่สำเร็จ');
+    } finally {
+      setOcrLoading(false);
+    }
+  }
+
   async function handleBorrowSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!cart.length || !photoFile) {
@@ -356,7 +444,14 @@ export default function DriverScanPage() {
       const res = await fetch('/api/return', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ itemIds: cart.map((c) => c.id), returnerName, photoUrl }),
+        body: JSON.stringify({
+          itemIds: cart.map((c) => c.id),
+          returnerName,
+          photoUrl,
+          aiNote: aiInspectResult
+            ? `[AI: ${aiInspectResult.condition}${aiInspectResult.detectedCode ? ` • รหัส ${aiInspectResult.detectedCode}` : ''}] ${aiInspectResult.summary}`
+            : '',
+        }),
       });
       const json = await res.json();
       if (!res.ok || !json.ok) {
@@ -582,9 +677,31 @@ export default function DriverScanPage() {
                     <input required type="tel" value={borrowerPhone} onChange={(e) => setBorrowerPhone(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" placeholder="08x-xxx-xxxx" />
                   </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">3. เลขทะเบียนรถ *</label>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-slate-700">3. เลขทะเบียนรถ *</label>
+                    <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-[11px] font-bold text-emerald-800 transition">
+                      <span>{ocrLoading ? 'AI กำลังอ่านรูป...' : 'AI สแกนป้ายทะเบียน / ใบงาน'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        disabled={ocrLoading}
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) handleOcrScan(f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
                   <input required value={vehicleNo} onChange={(e) => setVehicleNo(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" placeholder="เช่น 70-4821 กทม." />
+                  {ocrMsg && (
+                    <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800">
+                      {ocrMsg}
+                    </div>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -635,9 +752,41 @@ export default function DriverScanPage() {
                   </label>
                   <input required type="file" accept="image/*" capture="environment" onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) { setPhotoFile(f); setPhotoPreview(URL.createObjectURL(f)); }
+                    if (f) {
+                      setPhotoFile(f);
+                      setPhotoPreview(URL.createObjectURL(f));
+                      runReturnAiInspect(f);
+                    }
                   }} className="w-full text-xs border border-emerald-400 rounded-xl p-2 bg-emerald-50" />
                   {photoPreview && <img src={photoPreview} alt="preview" className="mt-2 w-full h-44 object-cover rounded-xl border" />}
+                  {aiInspecting && (
+                    <div className="mt-2 p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-800 font-semibold animate-pulse">
+                      AI กำลังตรวจสอบความชัดเจนและสภาพอุปกรณ์จากรูปถ่าย...
+                    </div>
+                  )}
+                  {aiInspectResult && !aiInspecting && (
+                    <div className={`mt-2 p-3 rounded-xl border text-xs space-y-1 ${
+                      aiInspectResult.isClear && aiInspectResult.condition === 'ปกติ'
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                        : 'bg-amber-50 border-amber-300 text-amber-900'
+                    }`}>
+                      <div className="flex items-center justify-between gap-2 font-bold">
+                        <span>ผลตรวจจาก AI: {aiInspectResult.condition}</span>
+                        {aiInspectResult.detectedCode && (
+                          <span className="px-2 py-0.5 rounded-full bg-white/80 text-[10px] font-mono">รหัสที่เห็น: {aiInspectResult.detectedCode}</span>
+                        )}
+                      </div>
+                      <p>{aiInspectResult.summary}</p>
+                      {!aiInspectResult.isClear && (
+                        <div className="text-[11px] font-semibold text-amber-800">แนะนำให้ถ่ายรูปใหม่ให้เห็นตัวอุปกรณ์ชัดเจนขึ้น</div>
+                      )}
+                    </div>
+                  )}
+                  {aiInspectErr && !aiInspecting && (
+                    <div className="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+                      หมายเหตุ AI: {aiInspectErr} (ยังสามารถกดยืนยันการคืนได้ตามปกติ)
+                    </div>
+                  )}
                 </div>
                 <button type="submit" disabled={loading} className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm disabled:opacity-50">
                   {loading ? 'กำลังบันทึก...' : `ยืนยันการยืมทั้งหมด (${cart.length} ชิ้น)`}
