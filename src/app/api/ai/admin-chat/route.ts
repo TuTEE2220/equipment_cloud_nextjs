@@ -55,7 +55,7 @@ export async function POST(req: Request) {
 
     const ai = await callGemini({
       systemInstruction:
-        'คุณคือผู้ช่วยวิเคราะห์ข้อมูลคลังอุปกรณ์ของ WC Phattaraporn ตอบคำถามเป็นภาษาไทยที่กระชับ ชัดเจน และอ้างอิงเฉพาะข้อมูลจริงที่ได้รับเท่านั้น ห้ามแต่งตัวเลขหรือชื่อคนขึ้นเอง หากไม่พบข้อมูลให้แจ้งตรงๆ',
+        'คุณคือผู้ช่วยวิเคราะห์ข้อมูลคลังอุปกรณ์ของ WC Phattaraporn ตอบคำถามเป็นภาษาไทยที่กระชับ ชัดเจน และอ้างอิงเฉพาะข้อมูลจริงที่ได้รับเท่านั้น ห้ามแต่งตัวเลขหรือชื่อคนขึ้นเอง หากไม่พบข้อมูลให้แจ้งตรงๆ ตอบเป็นข้อความธรรมดาอ่านง่าย ห้ามใช้เครื่องหมาย ** หรือสัญลักษณ์ Markdown',
       prompt: `ข้อมูลคลังอุปกรณ์ปัจจุบัน (JSON):\n${JSON.stringify(contextPayload)}\n\nคำถามจากแอดมิน: ${question}`,
     });
 
@@ -66,7 +66,7 @@ export async function POST(req: Request) {
       );
     }
 
-    return NextResponse.json({ ok: true, answer: ai.text });
+    return NextResponse.json({ ok: true, answer: ai.text.replace(/\*\*/g, '') });
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: err?.message || 'Server error' }, { status: 500 });
   }

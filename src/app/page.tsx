@@ -96,20 +96,16 @@ export default function DriverScanPage() {
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState('');
 
-  // AI Feature 1: Vision Return Inspection
+  // AI Group-Photo Equipment Recognition (works on both Borrow & Return)
   const [aiInspecting, setAiInspecting] = useState(false);
   const [aiInspectResult, setAiInspectResult] = useState<{
     isClear: boolean;
-    matchesEquipment: boolean;
+    detectedItems: Array<{ name: string; count: number }>;
     detectedCode: string;
     condition: string;
     summary: string;
   } | null>(null);
   const [aiInspectErr, setAiInspectErr] = useState('');
-
-  // AI Feature 4: OCR Auto-Fill (License plate / Job sheet)
-  const [ocrLoading, setOcrLoading] = useState(false);
-  const [ocrMsg, setOcrMsg] = useState('');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -256,7 +252,6 @@ export default function DriverScanPage() {
     setPhotoPreview('');
     setAiInspectResult(null);
     setAiInspectErr('');
-    setOcrMsg('');
     setStatusMsg('');
     setStep('form');
   }
@@ -330,7 +325,7 @@ export default function DriverScanPage() {
     });
   }
 
-  async function runReturnAiInspect(file: File) {
+  async function runAiPhotoCheck(file: File, mode: 'borrow' | 'return') {
     setAiInspecting(true);
     setAiInspectResult(null);
     setAiInspectErr('');
@@ -340,6 +335,7 @@ export default function DriverScanPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          mode,
           imageBase64: base64,
           mimeType,
           expectedIds: cart.map((c) => c.id),
@@ -359,32 +355,23 @@ export default function DriverScanPage() {
     }
   }
 
-  async function handleOcrScan(file: File) {
-    setOcrLoading(true);
-    setOcrMsg('');
-    try {
-      const { base64, mimeType } = await fileToBase64(file);
-      const res = await fetch('/api/ai/ocr-fill', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: base64, mimeType }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
-        setOcrMsg(json.error || 'ไม่สามารถอ่านข้อมูลจากรูปได้');
-        return;
-      }
-      const r = json.result || {};
-      const filled: string[] = [];
-      if (r.vehicleNo) { setVehicleNo(r.vehicleNo); filled.push(`ทะเบียน ${r.vehicleNo}`); }
-      if (r.personName && !borrowerName.trim()) { setBorrowerName(r.personName); filled.push(`ชื่อ ${r.personName}`); }
-      if (r.phone && !borrowerPhone.trim()) { setBorrowerPhone(r.phone); filled.push(`โทร ${r.phone}`); }
-      setOcrMsg(filled.length ? `AI เติมให้อัตโนมัติ: ${filled.join(', ')}` : (r.note || 'ไม่พบเลขทะเบียนหรือชื่อในรูป กรุณากรอกเอง'));
-    } catch (err: any) {
-      setOcrMsg(err?.message || 'สแกน OCR ไม่สำเร็จ');
-    } finally {
-      setOcrLoading(false);
+  function buildAiNote(): string {
+    if (!aiInspectResult) return '';
+    const itemsText = aiInspectResult.detectedItems?.length
+      ? aiInspectResult.detectedItems.map((d) => `${d.name} ${d.count}`).join(', ')
+      : '';
+    if (itemsText) {
+      return `AI พบในรูป: ${itemsText} (${aiInspectResult.condition})`;
     }
+    return `[AI: ${aiInspectResult.condition}] ${aiInspectResult.summary}`;
+  }
+
+  function handleSelectPhoto(file: File | undefined, mode: 'borrow' | 'return') {
+    if (!file) return;
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
+    setPhotoFile(file);
+    setPhotoPreview(URL.createObjectURL(file));
+    runAiPhotoCheck(file, mode);
   }
 
   async function handleBorrowSubmit(e: React.FormEvent) {
@@ -409,6 +396,7 @@ export default function DriverScanPage() {
           borrowDays: parsedBorrowDays,
           dueDate,
           photoUrl,
+          aiNote: buildAiNote(),
         }),
       });
       const json = await res.json();
@@ -424,6 +412,8 @@ export default function DriverScanPage() {
       setPhotoFile(null);
       if (photoPreview) URL.revokeObjectURL(photoPreview);
       setPhotoPreview('');
+      setAiInspectResult(null);
+      setAiInspectErr('');
       setStep('receipt');
     } catch (err: any) {
       setStatusMsg(err?.message || 'เกิดข้อผิดพลาด');
@@ -448,9 +438,7 @@ export default function DriverScanPage() {
           itemIds: cart.map((c) => c.id),
           returnerName,
           photoUrl,
-          aiNote: aiInspectResult
-            ? `[AI: ${aiInspectResult.condition}${aiInspectResult.detectedCode ? ` • รหัส ${aiInspectResult.detectedCode}` : ''}] ${aiInspectResult.summary}`
-            : '',
+          aiNote: buildAiNote(),
         }),
       });
       const json = await res.json();
@@ -463,6 +451,8 @@ export default function DriverScanPage() {
       setPhotoFile(null);
       if (photoPreview) URL.revokeObjectURL(photoPreview);
       setPhotoPreview('');
+      setAiInspectResult(null);
+      setAiInspectErr('');
       setStep('receipt');
     } catch (err: any) {
       setStatusMsg(err?.message || 'เกิดข้อผิดพลาด');
@@ -677,33 +667,11 @@ export default function DriverScanPage() {
                     <input required type="tel" value={borrowerPhone} onChange={(e) => setBorrowerPhone(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" placeholder="08x-xxx-xxxx" />
                   </div>
                 </div>
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="block text-xs font-semibold text-slate-700">3. เลขทะเบียนรถ *</label>
-                    <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-[11px] font-bold text-emerald-800 transition">
-                      <span>{ocrLoading ? 'AI กำลังอ่านรูป...' : 'AI สแกนป้ายทะเบียน / ใบงาน'}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        disabled={ocrLoading}
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) handleOcrScan(f);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
-                  </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">3. เลขทะเบียนรถ *</label>
                   <input required value={vehicleNo} onChange={(e) => setVehicleNo(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" placeholder="เช่น 70-4821 กทม." />
-                  {ocrMsg && (
-                    <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800">
-                      {ocrMsg}
-                    </div>
-                  )}
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">4. วัน-เวลายืม *</label>
                     <input required type="datetime-local" value={borrowedAt} onChange={(e) => setBorrowedAt(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
@@ -746,45 +714,48 @@ export default function DriverScanPage() {
                 <div className="text-xs bg-emerald-50 text-emerald-900 border border-emerald-200 rounded-xl p-2.5">
                   กำหนดคืน: <strong>{calcDueDate(borrowedAt, parsedBorrowDays)}</strong> (หากเกินกำหนด เจ้าหน้าที่จะติดต่อกลับ)
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    5. ถ่ายรูปตัวอุปกรณ์ {cart.length > 1 ? `(ถ่ายรูปรวมทั้ง ${cart.length} ชิ้น)` : ''} *
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    5. รูปถ่ายอุปกรณ์ทั้งหมดที่ยืม (ถ่ายรูปรวมได้เลย เช่น เท็ม + ถังไก่) *
                   </label>
-                  <input required type="file" accept="image/*" capture="environment" onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      setPhotoFile(f);
-                      setPhotoPreview(URL.createObjectURL(f));
-                      runReturnAiInspect(f);
-                    }
-                  }} className="w-full text-xs border border-emerald-400 rounded-xl p-2 bg-emerald-50" />
-                  {photoPreview && <img src={photoPreview} alt="preview" className="mt-2 w-full h-44 object-cover rounded-xl border" />}
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="cursor-pointer flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold shadow-sm transition">
+                      <span>ถ่ายรูปใหม่</span>
+                      <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { handleSelectPhoto(e.target.files?.[0], 'borrow'); e.target.value = ''; }} />
+                    </label>
+                    <label className="cursor-pointer flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white hover:bg-emerald-50 border-2 border-emerald-400 text-emerald-800 text-xs font-bold transition">
+                      <span>เลือกรูปจากอัลบั้ม</span>
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => { handleSelectPhoto(e.target.files?.[0], 'borrow'); e.target.value = ''; }} />
+                    </label>
+                  </div>
+                  {photoPreview && <img src={photoPreview} alt="preview" className="w-full h-44 object-cover rounded-xl border border-emerald-200" />}
                   {aiInspecting && (
-                    <div className="mt-2 p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-800 font-semibold animate-pulse">
-                      AI กำลังตรวจสอบความชัดเจนและสภาพอุปกรณ์จากรูปถ่าย...
+                    <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-800 font-semibold animate-pulse">
+                      AI กำลังตรวจสอบว่าในรูปมีอุปกรณ์อะไรบ้าง...
                     </div>
                   )}
                   {aiInspectResult && !aiInspecting && (
-                    <div className={`mt-2 p-3 rounded-xl border text-xs space-y-1 ${
-                      aiInspectResult.isClear && aiInspectResult.condition === 'ปกติ'
+                    <div className={`p-3 rounded-xl border text-xs space-y-2 ${
+                      aiInspectResult.isClear
                         ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
                         : 'bg-amber-50 border-amber-300 text-amber-900'
                     }`}>
-                      <div className="flex items-center justify-between gap-2 font-bold">
-                        <span>ผลตรวจจาก AI: {aiInspectResult.condition}</span>
-                        {aiInspectResult.detectedCode && (
-                          <span className="px-2 py-0.5 rounded-full bg-white/80 text-[10px] font-mono">รหัสที่เห็น: {aiInspectResult.detectedCode}</span>
-                        )}
-                      </div>
-                      <p>{aiInspectResult.summary}</p>
-                      {!aiInspectResult.isClear && (
-                        <div className="text-[11px] font-semibold text-amber-800">แนะนำให้ถ่ายรูปใหม่ให้เห็นตัวอุปกรณ์ชัดเจนขึ้น</div>
+                      <div className="font-bold">AI ตรวจพบในรูป:</div>
+                      {aiInspectResult.detectedItems.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {aiInspectResult.detectedItems.map((d, i) => (
+                            <span key={i} className="px-2.5 py-1 rounded-full bg-white border border-emerald-300 text-emerald-900 font-bold text-[11px]">
+                              {d.name} × {d.count}
+                            </span>
+                          ))}
+                        </div>
                       )}
+                      {aiInspectResult.summary && <p className="text-[11px]">{aiInspectResult.summary}</p>}
                     </div>
                   )}
                   {aiInspectErr && !aiInspecting && (
-                    <div className="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
-                      หมายเหตุ AI: {aiInspectErr} (ยังสามารถกดยืนยันการคืนได้ตามปกติ)
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+                      หมายเหตุ AI: {aiInspectErr} (ยังกดยืนยันการยืมได้ตามปกติ)
                     </div>
                   )}
                 </div>
@@ -804,15 +775,55 @@ export default function DriverScanPage() {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">1. ชื่อผู้คืน *</label>
                   <input required value={returnerName} onChange={(e) => setReturnerName(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    2. ถ่ายรูปตัวอุปกรณ์ตอนคืน {cart.length > 1 ? `(ถ่ายรูปรวมทั้ง ${cart.length} ชิ้น)` : ''} *
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    2. รูปถ่ายอุปกรณ์ตอนคืน (ถ่ายรูปรวมได้เลย เช่น เท็ม + ถังไก่) *
                   </label>
-                  <input required type="file" accept="image/*" capture="environment" onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) { setPhotoFile(f); setPhotoPreview(URL.createObjectURL(f)); }
-                  }} className="w-full text-xs border border-emerald-400 rounded-xl p-2 bg-emerald-50" />
-                  {photoPreview && <img src={photoPreview} alt="preview" className="mt-2 w-full h-44 object-cover rounded-xl border" />}
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="cursor-pointer flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold shadow-sm transition">
+                      <span>ถ่ายรูปใหม่</span>
+                      <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { handleSelectPhoto(e.target.files?.[0], 'return'); e.target.value = ''; }} />
+                    </label>
+                    <label className="cursor-pointer flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white hover:bg-emerald-50 border-2 border-emerald-400 text-emerald-800 text-xs font-bold transition">
+                      <span>เลือกรูปจากอัลบั้ม</span>
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => { handleSelectPhoto(e.target.files?.[0], 'return'); e.target.value = ''; }} />
+                    </label>
+                  </div>
+                  {photoPreview && <img src={photoPreview} alt="preview" className="w-full h-44 object-cover rounded-xl border border-emerald-200" />}
+                  {aiInspecting && (
+                    <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-800 font-semibold animate-pulse">
+                      AI กำลังตรวจสอบว่าในรูปมีอุปกรณ์อะไรบ้าง...
+                    </div>
+                  )}
+                  {aiInspectResult && !aiInspecting && (
+                    <div className={`p-3 rounded-xl border text-xs space-y-2 ${
+                      aiInspectResult.isClear && aiInspectResult.condition === 'ปกติ'
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                        : 'bg-amber-50 border-amber-300 text-amber-900'
+                    }`}>
+                      <div className="flex items-center justify-between gap-2 font-bold">
+                        <span>AI ตรวจพบในรูป ({aiInspectResult.condition})</span>
+                        {aiInspectResult.detectedCode && (
+                          <span className="px-2 py-0.5 rounded-full bg-white/80 text-[10px] font-mono">รหัส: {aiInspectResult.detectedCode}</span>
+                        )}
+                      </div>
+                      {aiInspectResult.detectedItems.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {aiInspectResult.detectedItems.map((d, i) => (
+                            <span key={i} className="px-2.5 py-1 rounded-full bg-white border border-emerald-300 text-emerald-900 font-bold text-[11px]">
+                              {d.name} × {d.count}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {aiInspectResult.summary && <p className="text-[11px]">{aiInspectResult.summary}</p>}
+                    </div>
+                  )}
+                  {aiInspectErr && !aiInspecting && (
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+                      หมายเหตุ AI: {aiInspectErr} (ยังกดยืนยันการคืนได้ตามปกติ)
+                    </div>
+                  )}
                 </div>
                 <button type="submit" disabled={loading} className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm disabled:opacity-50">
                   {loading ? 'กำลังบันทึก...' : `ยืนยันการคืนทั้งหมด (${cart.length} ชิ้น)`}
@@ -846,9 +857,14 @@ export default function DriverScanPage() {
                   <li key={it.id}><strong>{it.id}</strong> ({it.category} • {it.model})</li>
                 ))}
               </ul>
-              <div className="pt-1"><strong>ผู้ดำเนินการ:</strong> {receipt.personName} {receipt.phone ? `(${receipt.phone})` : ''}</div>
+              <div className="pt-1"><strong>ผู้ดำเนินการ:</strong> {receipt.personName}</div>
               <div><strong>ทะเบียนรถ:</strong> {receipt.vehicleNo}</div>
               {receipt.dueDate && <div><strong>กำหนดคืน:</strong> {receipt.dueDate}</div>}
+              {receipt.aiSummary && (
+                <div className="mt-1.5 p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                  <strong>ตรวจพบในรูป:</strong> {receipt.aiSummary}
+                </div>
+              )}
               {receipt.action === 'คืน' && <div className="text-amber-700 font-semibold">สถานะ: ส่งคืนแล้ว (รอเจ้าหน้าที่ตรวจรับ)</div>}
             </div>
             <button onClick={() => { setStep('scan'); setManualCode(''); setCart([]); setStatusMsg(''); setPhotoFile(null); if (photoPreview) URL.revokeObjectURL(photoPreview); setPhotoPreview(''); }} className="w-full py-2.5 rounded-xl bg-emerald-500 text-white font-bold text-sm">

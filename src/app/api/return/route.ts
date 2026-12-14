@@ -119,6 +119,7 @@ export async function POST(req: Request) {
         }),
         personName: returnerName,
         vehicleNo: (foundMap.get(itemIds[0]) as any)?.vehicle_no || '-',
+        aiSummary: aiNote,
       },
     });
   } catch (err: any) {

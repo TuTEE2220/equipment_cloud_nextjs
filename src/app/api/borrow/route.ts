@@ -21,6 +21,7 @@ export async function POST(req: Request) {
     const borrowedAt = body.borrowedAt ? new Date(body.borrowedAt).toISOString() : new Date().toISOString();
     const dueDate = String(body.dueDate || '').trim();
     const photoUrl = String(body.photoUrl || '').trim();
+    const aiNote = String(body.aiNote || '').trim();
 
     if (!itemIds.length || !borrowerName || !borrowerPhone || !vehicleNo || !dueDate || !photoUrl) {
       return NextResponse.json({ ok: false, error: 'กรุณากรอกข้อมูลและถ่ายรูปอุปกรณ์ให้ครบถ้วน' }, { status: 400 });
@@ -51,7 +52,7 @@ export async function POST(req: Request) {
         borrow_days: borrowDays,
         due_date: dueDate,
         photo_url: photoUrl,
-        note: `ยืม ${borrowDays} วัน`,
+        note: aiNote ? `ยืม ${borrowDays} วัน • ${aiNote}` : `ยืม ${borrowDays} วัน`,
         updated_at: nowIso,
       })
       .in('id', itemIds)
@@ -73,7 +74,7 @@ export async function POST(req: Request) {
         borrow_days: borrowDays,
         due_date: dueDate,
         photo_url: photoUrl,
-        note: `ยืม ${borrowDays} วัน (กำหนดคืน ${dueDate})`,
+        note: aiNote ? `ยืม ${borrowDays} วัน (กำหนดคืน ${dueDate}) • ${aiNote}` : `ยืม ${borrowDays} วัน (กำหนดคืน ${dueDate})`,
       };
     });
 
@@ -92,6 +93,7 @@ export async function POST(req: Request) {
         vehicleNo,
         borrowDays,
         dueDate,
+        aiSummary: aiNote,
       },
     });
   } catch (err: any) {
