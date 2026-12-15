@@ -19,7 +19,7 @@ export async function POST(req: Request) {
     const aiNote = String(body.aiNote || '').trim();
 
     if (!itemIds.length || !returnerName || !photoUrl) {
-      return NextResponse.json({ ok: false, error: 'กรุณากรอกชื่อผู้คืนและถ่ายรูปอุปกรณ์' }, { status: 400 });
+      return NextResponse.json({ ok: false, error: 'กรุณาติ๊กเลือกรายการ กรอกชื่อผู้คืน และแนบรูปถ่ายอุปกรณ์' }, { status: 400 });
     }
 
     const db = supabaseAdmin();
@@ -115,10 +115,13 @@ export async function POST(req: Request) {
         action: 'คืน',
         items: itemIds.map((id) => {
           const it: any = foundMap.get(id);
-          return { id, category: it.category, model: it.model };
+          return { id, category: it.category, model: it.model || '' };
         }),
+        extras: [],
         personName: returnerName,
         vehicleNo: (foundMap.get(itemIds[0]) as any)?.vehicle_no || '-',
+        photoUrl,
+        hasDataLogger: dataLoggerIds.length > 0,
         aiSummary: aiNote,
       },
     });

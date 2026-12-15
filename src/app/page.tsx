@@ -10,23 +10,27 @@ interface EquipmentItem {
   category: string;
   model: string;
   status: string;
-  borrower_name: string;
-  borrower_phone: string;
-  vehicle_no: string;
+  borrower_name: string | null;
+  vehicle_no: string | null;
   borrowed_at: string | null;
   borrow_days: number | null;
   due_date: string | null;
-  device_photo_url: string;
+  note: string | null;
 }
 
-function nowLocalInput() {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+const EXTRA_GEARS = [
+  'ถังไก่',
+  'แผงกั้นอุณหภูมิ',
+  'ชุดกาวน์',
+  'รองเท้าบูท',
+  'ผ้าคลุมไก่',
+  'แฮนด์ลิฟ',
+  'รถเข็น',
+  'ฟรอล์ย',
+];
 
 async function compressImage(file: File, maxDim = 1280, quality = 0.78): Promise<File> {
-  if (!file.type.startsWith('image/') || file.size < 250 * 1024) return file;
+  if (!file.type.startsWith('image/') || file.size < 200 * 1024) return file;
   return new Promise((resolve) => {
     const img = new Image();
     const objUrl = URL.createObjectURL(file);
@@ -46,57 +50,81 @@ async function compressImage(file: File, maxDim = 1280, quality = 0.78): Promise
       canvas.width = width;
       canvas.height = height;
       const ctx = canvas.getContext('2d');
-      if (!ctx) { resolve(file); return; }
+      if (!ctx) {
+        resolve(file);
+        return;
+      }
       ctx.drawImage(img, 0, 0, width, height);
       canvas.toBlob(
         (blob) => {
-          if (!blob) { resolve(file); return; }
+          if (!blob) {
+            resolve(file);
+            return;
+          }
           resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }));
         },
         'image/jpeg',
         quality
       );
     };
-    img.onerror = () => { URL.revokeObjectURL(objUrl); resolve(file); };
+    img.onerror = () => {
+      URL.revokeObjectURL(objUrl);
+      resolve(file);
+    };
     img.src = objUrl;
   });
 }
 
-function calcDueDate(baseStr: string, days: number) {
-  const d = baseStr ? new Date(baseStr) : new Date();
+function calcDueDateIso(days: number) {
+  const d = new Date();
   d.setDate(d.getDate() + Math.max(1, days));
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return d.toISOString().slice(0, 10);
 }
 
-export default function DriverScanPage() {
-  const [step, setStep] = useState<'scan' | 'form' | 'receipt'>('scan');
-  const [scanMode, setScanMode] = useState<'single' | 'batch'>('single');
-  const [cart, setCart] = useState<EquipmentItem[]>([]);
-  const [manualCode, setManualCode] = useState('');
+function formatThaiDate(isoStr: string) {
+  const d = new Date(isoStr + 'T00:00:00');
+  if (isNaN(d.getTime())) return isoStr;
+  return d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function nowThaiTime() {
+  return (
+    new Date().toLocaleString('th-TH', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }) + ' น.'
+  );
+}
+
+export default function DriverHomePage() {
+  const [mode, setMode] = useState<'borrow' | 'return' | 'receipt'>('borrow');
+  const [allItems, setAllItems] = useState<EquipmentItem[]>([]);
+  const [fetchingItems, setFetchingItems] = useState(true);
   const [statusMsg, setStatusMsg] = useState('');
-  const [camActive, setCamActive] = useState(false);
   const [isLineBrowser, setIsLineBrowser] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const [receipt, setReceipt] = useState<any>(null);
+  // Selections
+  const [selectedBorrowIds, setSelectedBorrowIds] = useState<string[]>([]);
+  const [selectedExtras, setSelectedExtras] = useState<Record<string, number>>({});
+  const [selectedReturnIds, setSelectedReturnIds] = useState<string[]>([]);
 
-  // Borrow form fields
+  // Driver info (always visible, auto-filled from localStorage)
   const [borrowerName, setBorrowerName] = useState('');
   const [borrowerPhone, setBorrowerPhone] = useState('');
   const [vehicleNo, setVehicleNo] = useState('');
-  const [borrowedAt, setBorrowedAt] = useState(nowLocalInput());
   const [borrowDays, setBorrowDays] = useState('1');
+  const [customDaysMode, setCustomDaysMode] = useState(false);
   const parsedBorrowDays = Math.min(30, Math.max(1, parseInt(borrowDays, 10) || 1));
 
-  // Return form fields
   const [returnerName, setReturnerName] = useState('');
 
-  // Shared photo file
+  // Photo & AI
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState('');
-
-  // AI Group-Photo Equipment Recognition (works on both Borrow & Return)
   const [aiInspecting, setAiInspecting] = useState(false);
   const [aiInspectResult, setAiInspectResult] = useState<{
     isClear: boolean;
@@ -107,9 +135,57 @@ export default function DriverScanPage() {
   } | null>(null);
   const [aiInspectErr, setAiInspectErr] = useState('');
 
+  // Optional QR Scanner Modal
+  const [showQrModal, setShowQrModal] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Receipt
+  const [receipt, setReceipt] = useState<any>(null);
+
+  async function loadItems(preselectCode?: string) {
+    setFetchingItems(true);
+    try {
+      const res = await fetch('/api/items', { cache: 'no-store' });
+      const json = await res.json();
+      if (json.ok) {
+        const list: EquipmentItem[] = json.items || [];
+        setAllItems(list);
+        if (preselectCode) {
+          applyScannedCode(preselectCode, list);
+        }
+      } else {
+        setStatusMsg(json.error || 'โหลดรายการอุปกรณ์ไม่สำเร็จ');
+      }
+    } catch {
+      setStatusMsg('ไม่สามารถเชื่อมต่อฐานข้อมูลได้ กรุณาลองใหม่');
+    } finally {
+      setFetchingItems(false);
+    }
+  }
+
+  function applyScannedCode(rawCode: string, sourceList: EquipmentItem[] = allItems) {
+    const clean = rawCode.trim().toUpperCase();
+    if (!clean) return;
+    const found = sourceList.find((it) => it.id.toUpperCase() === clean);
+    if (!found) {
+      setStatusMsg(`ไม่พบรหัสอุปกรณ์ ${clean} ในระบบ`);
+      return;
+    }
+    if (found.status === 'ว่าง') {
+      setMode('borrow');
+      setSelectedBorrowIds((prev) => (prev.includes(found.id) ? prev : [...prev, found.id]));
+      setStatusMsg(`ติ๊กเลือก ${found.id} (${found.category}) ให้เรียบร้อยแล้ว`);
+    } else if (found.status === 'กำลังใช้งาน') {
+      setMode('return');
+      setSelectedReturnIds((prev) => (prev.includes(found.id) ? prev : [...prev, found.id]));
+      if (found.borrower_name) setReturnerName(found.borrower_name);
+      setStatusMsg(`สลับไปหน้าคืน และติ๊กเลือก ${found.id} ให้เรียบร้อยแล้ว`);
+    } else {
+      setStatusMsg(`อุปกรณ์ ${found.id} อยู่ในสถานะ "${found.status}" ยังไม่สามารถทำรายการได้`);
+    }
+  }
 
   useEffect(() => {
     const ua = navigator.userAgent || '';
@@ -125,191 +201,76 @@ export default function DriverScanPage() {
 
     try {
       const saved = JSON.parse(localStorage.getItem('wc_driver_profile') || '{}');
-      if (saved.name) setBorrowerName(saved.name);
+      if (saved.name) {
+        setBorrowerName(saved.name);
+        setReturnerName(saved.name);
+      }
       if (saved.phone) setBorrowerPhone(saved.phone);
       if (saved.vehicle) setVehicleNo(saved.vehicle);
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
 
-    const code = url.searchParams.get('code');
-    if (code) lookupItem(code, 'single');
-    return () => stopLiveCam();
+    const codeParam = url.searchParams.get('code') || '';
+    loadItems(codeParam);
+
+    return () => {
+      stopCamera();
+    };
   }, []);
 
-  function openInExternalBrowser() {
-    const ua = navigator.userAgent || '';
-    const url = new URL(window.location.href);
-    url.searchParams.set('openExternalBrowser', '1');
-    if (/Android/i.test(ua)) {
-      const intentUrl = `intent://${url.host}${url.pathname}${url.search}#Intent;scheme=https;package=com.android.chrome;end`;
-      window.location.href = intentUrl;
-    } else {
-      window.location.href = url.toString();
+  function stopCamera() {
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = null;
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
     }
   }
 
-  function extractCode(raw: string) {
-    const t = raw.trim();
-    const m = t.match(/[?&]code=([^&#]+)/i);
-    return (m && m[1] ? decodeURIComponent(m[1]) : t).trim().toUpperCase();
-  }
-
-  function stopLiveCam() {
-    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
-    if (streamRef.current) { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
-    if (videoRef.current) videoRef.current.srcObject = null;
-    setCamActive(false);
-  }
-
-  async function startLiveCam(modeOverride?: 'single' | 'batch') {
-    const activeMode = modeOverride || scanMode;
-    if (camActive) { stopLiveCam(); return; }
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setStatusMsg('เบราว์เซอร์ไม่รองรับกล้องสด กรุณาพิมพ์รหัสอุปกรณ์ด้านล่าง');
-      return;
-    }
+  async function openQrScanner() {
+    setShowQrModal(true);
+    setStatusMsg('');
     try {
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-        });
-      } catch {
-        stream = await navigator.mediaDevices.getUserMedia({ video: true });
-      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      });
       streamRef.current = stream;
-      setCamActive(true);
-      setStatusMsg('ส่องกล้องไปที่ QR Code ระบบจะอ่านอัตโนมัติ');
-
-      setTimeout(() => {
+      setTimeout(async () => {
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          videoRef.current.play().catch(() => {});
+          await videoRef.current.play().catch(() => {});
         }
-      }, 50);
-
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
-      const BarcodeDet = (window as any).BarcodeDetector;
-      const detector = BarcodeDet ? new BarcodeDet({ formats: ['qr_code', 'code_128'] }) : null;
-
-      timerRef.current = setInterval(async () => {
-        const v = videoRef.current;
-        if (!v || v.readyState < 2 || !ctx) return;
-        const scale = Math.min(1, 720 / Math.max(v.videoWidth || 640, v.videoHeight || 480));
-        canvas.width = Math.round((v.videoWidth || 640) * scale);
-        canvas.height = Math.round((v.videoHeight || 480) * scale);
-        ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-
-        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const qr = jsQR(imgData.data, canvas.width, canvas.height, { inversionAttempts: 'attemptBoth' });
-        if (qr?.data) {
-          stopLiveCam();
-          lookupItem(extractCode(qr.data), activeMode);
-          return;
-        }
-        if (detector) {
-          try {
-            const codes = await detector.detect(canvas);
-            if (codes?.[0]?.rawValue) {
-              stopLiveCam();
-              lookupItem(extractCode(codes[0].rawValue), activeMode);
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        timerRef.current = setInterval(() => {
+          const v = videoRef.current;
+          if (!v || v.readyState < 2 || !ctx) return;
+          canvas.width = v.videoWidth;
+          canvas.height = v.videoHeight;
+          ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const qr = jsQR(imgData.data, imgData.width, imgData.height);
+          if (qr?.data) {
+            let code = qr.data.trim();
+            try {
+              const u = new URL(code);
+              const q = u.searchParams.get('code');
+              if (q) code = q;
+            } catch {
+              /* plain code */
             }
-          } catch {}
-        }
-      }, 220);
+            stopCamera();
+            setShowQrModal(false);
+            applyScannedCode(code);
+          }
+        }, 300);
+      }, 150);
     } catch {
-      stopLiveCam();
-      setStatusMsg('เปิดกล้องไม่ได้ กรุณากดอนุญาตสิทธิ์กล้อง หรือพิมพ์รหัสอุปกรณ์ด้านล่าง');
+      setShowQrModal(false);
+      setStatusMsg('เปิดกล้องไม่ได้ — สามารถกดติ๊กเลือกอุปกรณ์จากรายการด้านล่างได้เลย');
     }
-  }
-
-  async function decodeFromImage(file?: File) {
-    if (!file) return;
-    setStatusMsg('กำลังอ่าน QR จากรูปภาพ...');
-    const img = new Image();
-    img.src = URL.createObjectURL(file);
-    img.onload = () => {
-      const c = document.createElement('canvas');
-      const scale = Math.min(1, 1200 / Math.max(img.width, img.height));
-      c.width = Math.round(img.width * scale);
-      c.height = Math.round(img.height * scale);
-      const ctx = c.getContext('2d');
-      if (!ctx) return;
-      ctx.drawImage(img, 0, 0, c.width, c.height);
-      const qr = jsQR(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { inversionAttempts: 'attemptBoth' });
-      URL.revokeObjectURL(img.src);
-      if (qr?.data) lookupItem(extractCode(qr.data), scanMode);
-      else setStatusMsg('ไม่พบ QR ในรูป กรุณาลองใหม่หรือพิมพ์รหัสอุปกรณ์');
-    };
-  }
-
-  function prepareFormFromItems(selected: EquipmentItem[]) {
-    setCart(selected);
-    setBorrowedAt(nowLocalInput());
-    setBorrowDays('1');
-    setReturnerName(selected[0]?.borrower_name || '');
-    setPhotoFile(null);
-    setPhotoPreview('');
-    setAiInspectResult(null);
-    setAiInspectErr('');
-    setStatusMsg('');
-    setStep('form');
-  }
-
-  async function lookupItem(rawCode: string, modeOverride?: 'single' | 'batch') {
-    const mode = modeOverride || scanMode;
-    const code = extractCode(rawCode);
-    if (!code) return;
-    stopLiveCam();
-    setLoading(true);
-    setStatusMsg('');
-    try {
-      const res = await fetch(`/api/items/${encodeURIComponent(code)}`);
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
-        setStatusMsg(json.error || 'ไม่พบอุปกรณ์');
-        return;
-      }
-      const found: EquipmentItem = json.item;
-
-      if (mode === 'single') {
-        prepareFormFromItems([found]);
-        return;
-      }
-
-      // Batch (Cart) Mode
-      if (found.status === 'ส่งซ่อม') {
-        setStatusMsg(`อุปกรณ์ ${found.id} อยู่ระหว่างส่งซ่อม ไม่สามารถเพิ่มลงตะกร้าได้`);
-        return;
-      }
-      if (cart.some((x) => x.id === found.id)) {
-        setStatusMsg(`อุปกรณ์ ${found.id} อยู่ในตะกร้าแล้ว`);
-        return;
-      }
-      if (cart.length > 0 && cart[0].status !== found.status) {
-        setStatusMsg(`ไม่สามารถผสมรายการ "${cart[0].status}" กับ "${found.status}" ในตะกร้าเดียวกันได้`);
-        return;
-      }
-
-      setCart((prev) => [...prev, found]);
-      setManualCode('');
-      setStatusMsg(`เพิ่ม ${found.id} (${found.category}) ลงตะกร้าแล้ว — สแกนชิ้นต่อไปหรือกดกรอกข้อมูล`);
-    } catch (e: any) {
-      setStatusMsg(e?.message || 'เชื่อมต่อไม่สำเร็จ');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function uploadToStorage(file: File, prefix: string, tag: string) {
-    const compressed = await compressImage(file);
-    const sb = supabaseBrowser();
-    const ext = compressed.name.split('.').pop() || 'jpg';
-    const path = `${prefix}/${tag}_${Date.now()}.${ext}`;
-    const { error } = await sb.storage.from('equipment-photos').upload(path, compressed, { upsert: true });
-    if (error) throw new Error('อัปโหลดรูปไม่สำเร็จ: ' + error.message);
-    const { data } = sb.storage.from('equipment-photos').getPublicUrl(path);
-    return data.publicUrl;
   }
 
   async function fileToBase64(file: File): Promise<{ base64: string; mimeType: string }> {
@@ -317,29 +278,32 @@ export default function DriverScanPage() {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => {
-        const res = String(reader.result || '');
-        resolve({ base64: res, mimeType: compressed.type || 'image/jpeg' });
+        resolve({ base64: String(reader.result || ''), mimeType: compressed.type || 'image/jpeg' });
       };
       reader.onerror = () => reject(new Error('อ่านไฟล์รูปไม่สำเร็จ'));
       reader.readAsDataURL(compressed);
     });
   }
 
-  async function runAiPhotoCheck(file: File, mode: 'borrow' | 'return') {
+  async function runAiPhotoCheck(file: File, checkMode: 'borrow' | 'return') {
     setAiInspecting(true);
     setAiInspectResult(null);
     setAiInspectErr('');
     try {
       const { base64, mimeType } = await fileToBase64(file);
+      const ids = checkMode === 'borrow' ? selectedBorrowIds : selectedReturnIds;
+      const cats = ids
+        .map((id) => allItems.find((x) => x.id === id)?.category || '')
+        .filter(Boolean);
       const res = await fetch('/api/ai/inspect-return', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mode,
+          mode: checkMode,
           imageBase64: base64,
           mimeType,
-          expectedIds: cart.map((c) => c.id),
-          categories: cart.map((c) => c.category),
+          expectedIds: ids,
+          categories: cats,
         }),
       });
       const json = await res.json();
@@ -366,33 +330,56 @@ export default function DriverScanPage() {
     return `[AI: ${aiInspectResult.condition}] ${aiInspectResult.summary}`;
   }
 
-  function handleSelectPhoto(file: File | undefined, mode: 'borrow' | 'return') {
+  function handleSelectPhoto(file: File | undefined, checkMode: 'borrow' | 'return') {
     if (!file) return;
     if (photoPreview) URL.revokeObjectURL(photoPreview);
     setPhotoFile(file);
     setPhotoPreview(URL.createObjectURL(file));
-    runAiPhotoCheck(file, mode);
+    setStatusMsg('');
+    runAiPhotoCheck(file, checkMode);
+  }
+
+  async function uploadToStorage(file: File, folder: string, tag: string) {
+    const compressed = await compressImage(file);
+    const sb = supabaseBrowser();
+    const ext = compressed.name.split('.').pop() || 'jpg';
+    const path = `${folder}/${tag}_${Date.now()}.${ext}`;
+    const { error } = await sb.storage.from('equipment-photos').upload(path, compressed, { upsert: true });
+    if (error) throw new Error('อัปโหลดรูปไม่สำเร็จ: ' + error.message);
+    return sb.storage.from('equipment-photos').getPublicUrl(path).data.publicUrl;
   }
 
   async function handleBorrowSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!cart.length || !photoFile) {
-      setStatusMsg('กรุณากรอกข้อมูลและถ่ายรูปอุปกรณ์ให้ครบ');
+    const extrasList = Object.entries(selectedExtras)
+      .filter(([, q]) => q > 0)
+      .map(([name, q]) => `${name} × ${q}`);
+
+    if (selectedBorrowIds.length === 0 && extrasList.length === 0) {
+      setStatusMsg('กรุณาติ๊กเลือกอุปกรณ์อย่างน้อย 1 รายการครับ');
       return;
     }
+    if (!photoFile) {
+      setStatusMsg('กรุณาถ่ายรูปหรือเลือกรูปจากอัลบั้มก่อนกดยืนยันครับ');
+      return;
+    }
+
     setLoading(true);
+    setStatusMsg('');
     try {
-      const photoUrl = await uploadToStorage(photoFile, 'borrow', cart.map((c) => c.id).join('_').slice(0, 40));
-      const dueDate = calcDueDate(borrowedAt, parsedBorrowDays);
+      const tag = (selectedBorrowIds.join('_') || 'EXTRA').slice(0, 40);
+      const photoUrl = await uploadToStorage(photoFile, 'borrow', tag);
+      const dueDate = calcDueDateIso(parsedBorrowDays);
       const res = await fetch('/api/borrow', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          itemIds: cart.map((c) => c.id),
+          itemIds: selectedBorrowIds,
+          extras: extrasList,
           borrowerName,
           borrowerPhone,
           vehicleNo,
-          borrowedAt,
+          borrowedAt: new Date().toISOString(),
           borrowDays: parsedBorrowDays,
           dueDate,
           photoUrl,
@@ -405,16 +392,21 @@ export default function DriverScanPage() {
         return;
       }
       try {
-        localStorage.setItem('wc_driver_profile', JSON.stringify({ name: borrowerName, phone: borrowerPhone, vehicle: vehicleNo }));
-      } catch { /* ignore */ }
-      setReceipt(json.receipt);
-      setCart([]);
+        localStorage.setItem(
+          'wc_driver_profile',
+          JSON.stringify({ name: borrowerName, phone: borrowerPhone, vehicle: vehicleNo })
+        );
+      } catch {
+        /* ignore */
+      }
+      setReceipt({ ...json.receipt, timestamp: nowThaiTime(), localPhoto: photoPreview });
+      setSelectedBorrowIds([]);
+      setSelectedExtras({});
       setPhotoFile(null);
-      if (photoPreview) URL.revokeObjectURL(photoPreview);
-      setPhotoPreview('');
       setAiInspectResult(null);
       setAiInspectErr('');
-      setStep('receipt');
+      setMode('receipt');
+      loadItems();
     } catch (err: any) {
       setStatusMsg(err?.message || 'เกิดข้อผิดพลาด');
     } finally {
@@ -424,18 +416,25 @@ export default function DriverScanPage() {
 
   async function handleReturnSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!cart.length || !photoFile) {
-      setStatusMsg('กรุณาถ่ายรูปอุปกรณ์ตอนคืน');
+    if (selectedReturnIds.length === 0) {
+      setStatusMsg('กรุณาติ๊กเลือกรายการที่ต้องการคืนครับ');
       return;
     }
+    if (!photoFile) {
+      setStatusMsg('กรุณาถ่ายรูปหรือเลือกรูปจากอัลบั้มก่อนกดยืนยันครับ');
+      return;
+    }
+
     setLoading(true);
+    setStatusMsg('');
     try {
-      const photoUrl = await uploadToStorage(photoFile, 'return', cart.map((c) => c.id).join('_').slice(0, 40));
+      const tag = selectedReturnIds.join('_').slice(0, 40);
+      const photoUrl = await uploadToStorage(photoFile, 'return', tag);
       const res = await fetch('/api/return', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          itemIds: cart.map((c) => c.id),
+          itemIds: selectedReturnIds,
           returnerName,
           photoUrl,
           aiNote: buildAiNote(),
@@ -446,14 +445,13 @@ export default function DriverScanPage() {
         setStatusMsg(json.error || 'บันทึกไม่สำเร็จ');
         return;
       }
-      setReceipt(json.receipt);
-      setCart([]);
+      setReceipt({ ...json.receipt, timestamp: nowThaiTime(), localPhoto: photoPreview });
+      setSelectedReturnIds([]);
       setPhotoFile(null);
-      if (photoPreview) URL.revokeObjectURL(photoPreview);
-      setPhotoPreview('');
       setAiInspectResult(null);
       setAiInspectErr('');
-      setStep('receipt');
+      setMode('receipt');
+      loadItems();
     } catch (err: any) {
       setStatusMsg(err?.message || 'เกิดข้อผิดพลาด');
     } finally {
@@ -461,418 +459,675 @@ export default function DriverScanPage() {
     }
   }
 
-  const primaryItem = cart[0] || null;
+  function toggleBorrowId(id: string) {
+    setSelectedBorrowIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
+  function toggleExtraGear(gear: string) {
+    setSelectedExtras((prev) => {
+      const next = { ...prev };
+      if (next[gear]) delete next[gear];
+      else next[gear] = 1;
+      return next;
+    });
+  }
+
+  function stepExtraGear(gear: string, delta: number) {
+    setSelectedExtras((prev) => {
+      const next = { ...prev };
+      const val = (next[gear] || 0) + delta;
+      if (val <= 0) delete next[gear];
+      else next[gear] = Math.min(20, val);
+      return next;
+    });
+  }
+
+  function toggleReturnId(it: EquipmentItem) {
+    setSelectedReturnIds((prev) => {
+      const exists = prev.includes(it.id);
+      if (exists) return prev.filter((x) => x !== it.id);
+      if (it.borrower_name && !returnerName.trim()) setReturnerName(it.borrower_name);
+      return [...prev, it.id];
+    });
+  }
+
+  const availableItems = allItems.filter((i) => i.status === 'ว่าง');
+  const busyItems = allItems.filter((i) => i.status === 'กำลังใช้งาน');
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-emerald-50/40">
       <header className="bg-white/95 border-b border-emerald-200 sticky top-0 z-20">
-        <div className="max-w-xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
+        <div className="max-w-lg mx-auto px-4 h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <img src="/logo.jpg" alt="WC Phattaraporn" className="h-9 sm:h-10 w-auto object-contain rounded shrink-0" />
+            <img src="/logo.jpg" alt="WC Phattaraporn" className="h-9 w-auto object-contain rounded shrink-0" />
             <div className="min-w-0">
-              <div className="font-bold text-emerald-900 text-sm sm:text-base truncate">ระบบยืม-คืนอุปกรณ์</div>
-              <div className="text-[11px] text-slate-500 truncate">สแกน QR เพื่อยืมหรือคืนทันที</div>
+              <div className="font-extrabold text-emerald-950 text-sm sm:text-base truncate">เบิก-คืนอุปกรณ์คลัง</div>
+              <div className="text-[11px] text-slate-500 truncate">ติ๊กเลือกรายการ → แนบรูป → กดส่ง</div>
             </div>
           </div>
-          <Link href="/admin" className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 shrink-0">
-            สำหรับเจ้าหน้าที่
-          </Link>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={openQrScanner}
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-xs font-bold text-emerald-800"
+            >
+              สแกน QR
+            </button>
+            <Link
+              href="/admin"
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              แอดมิน
+            </Link>
+          </div>
         </div>
       </header>
 
-      <main className="max-w-lg w-full mx-auto px-4 py-6 flex-1 space-y-4">
+      <main className="max-w-lg w-full mx-auto px-4 py-4 flex-1 space-y-4">
         {isLineBrowser && (
-          <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-2.5 shadow-sm">
-            <div className="text-sm font-bold text-amber-950">กำลังเปิดผ่านเบราว์เซอร์ใน LINE (กล้องอาจใช้งานไม่ได้)</div>
-            <p className="text-xs text-amber-900">
-              กรุณากดปุ่มด้านล่างเพื่อเปิดด้วย Chrome / Safari หรือกดปุ่ม <strong>จุด 3 จุด / แชร์</strong> มุมขวา แล้วเลือก <strong>เปิดในเบราว์เซอร์เริ่มต้น</strong>
-            </p>
+          <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 text-xs text-amber-900 space-y-1.5">
+            <div className="font-bold">เปิดในแอป LINE อยู่ — แนะนำเปิดผ่าน Chrome / Safari</div>
             <button
               type="button"
-              onClick={openInExternalBrowser}
-              className="w-full py-2.5 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
+              onClick={() => {
+                const u = new URL(window.location.href);
+                u.searchParams.set('openExternalBrowser', '1');
+                window.location.href = u.toString();
+              }}
+              className="w-full py-2 rounded-xl bg-amber-500 text-white font-bold"
             >
-              เปิดในเบราว์เซอร์ภายนอก (Chrome / Safari)
+              เปิดด้วยเบราว์เซอร์หลัก
             </button>
           </div>
         )}
-        {step === 'scan' && (
-          <>
-            <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-sm space-y-4">
-              {/* Mode Toggle */}
-              <div className="grid grid-cols-2 gap-1.5 p-1 bg-emerald-50 rounded-xl border border-emerald-200">
-                <button
-                  type="button"
-                  onClick={() => { setScanMode('single'); setStatusMsg(''); }}
-                  className={`py-2 rounded-lg text-xs font-bold transition ${scanMode === 'single' ? 'bg-emerald-500 text-white shadow-sm' : 'text-emerald-900'}`}
-                >
-                  สแกนทีละชิ้น (ด่วน)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setScanMode('batch'); setStatusMsg(''); }}
-                  className={`py-2 rounded-lg text-xs font-bold transition ${scanMode === 'batch' ? 'bg-emerald-500 text-white shadow-sm' : 'text-emerald-900'}`}
-                >
-                  ยืม/คืนหลายชิ้น ({cart.length})
-                </button>
-              </div>
 
-              <div className="flex items-center justify-between">
-                <h1 className="font-bold text-slate-900 text-sm sm:text-base">
-                  {scanMode === 'batch' ? 'สแกนหลายชิ้นใส่ตะกร้า (กรอกข้อมูลครั้งเดียว)' : 'สแกน QR Code บนตัวอุปกรณ์'}
-                </h1>
-                {camActive && (
-                  <button onClick={stopLiveCam} className="text-xs px-3 py-1 rounded-lg border border-slate-300 font-semibold">
-                    ปิดกล้อง
-                  </button>
-                )}
-              </div>
-
-              {camActive ? (
-                <div className="relative bg-slate-900 rounded-2xl h-64 overflow-hidden">
-                  <video ref={videoRef} className="w-full h-full object-cover" playsInline muted autoPlay />
-                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <div className="relative w-44 h-44 border-2 border-emerald-400 rounded-2xl shadow-[0_0_0_999px_rgba(15,23,42,0.42)]">
-                      <div className="live-laser absolute left-3 right-3 h-0.5 bg-emerald-400" />
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => startLiveCam()}
-                  className="w-full py-7 px-4 rounded-2xl border-2 border-dashed border-emerald-500 bg-gradient-to-br from-emerald-50 to-green-100 hover:from-emerald-100 hover:to-green-200 text-center transition"
-                >
-                  <div className="text-base font-bold text-emerald-900">เปิดกล้องสแกน QR ทันที</div>
-                  <div className="text-xs text-emerald-700 mt-1">
-                    {scanMode === 'batch' ? 'สแกนเพิ่มทีละชิ้นลงตะกร้าได้เลย ไม่ต้องกดถ่าย' : 'ส่องกล้องไปที่สติกเกอร์ ระบบจะสแกนอัตโนมัติไม่ต้องกดถ่าย'}
-                  </div>
-                </button>
-              )}
-
-              <div className="text-center">
-                <label className="inline-block px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 cursor-pointer hover:bg-slate-50">
-                  หรืออัปโหลดรูปภาพ QR จากเครื่อง
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => decodeFromImage(e.target.files?.[0])} />
-                </label>
-              </div>
-
-              {statusMsg && <div className="text-xs text-center font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">{statusMsg}</div>}
-
-              <div className="flex gap-2 pt-2 border-t border-slate-100">
-                <input
-                  value={manualCode}
-                  onChange={(e) => setManualCode(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && lookupItem(manualCode)}
-                  placeholder={scanMode === 'batch' ? 'พิมพ์รหัสเพื่อเพิ่มลงตะกร้า เช่น DL-001' : 'หรือพิมพ์รหัสอุปกรณ์ เช่น DL-001'}
-                  className="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => lookupItem(manualCode)}
-                  className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold disabled:opacity-50"
-                >
-                  {scanMode === 'batch' ? '+ เพิ่ม' : 'ตกลง'}
-                </button>
-              </div>
-            </div>
-
-            {/* Cart Panel (Visible when in batch mode or cart has items) */}
-            {(scanMode === 'batch' || cart.length > 0) && (
-              <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="font-bold text-sm text-emerald-950">
-                    ตะกร้าอุปกรณ์ ({cart.length} ชิ้น)
-                    {cart[0] && <span className="ml-2 text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">{cart[0].status === 'ว่าง' ? 'กำลังยืม' : 'กำลังคืน'}</span>}
-                  </div>
-                  {cart.length > 0 && (
-                    <button type="button" onClick={() => setCart([])} className="text-xs text-red-600 font-semibold">ล้างตะกร้า</button>
-                  )}
-                </div>
-
-                {cart.length === 0 ? (
-                  <div className="text-xs text-slate-400 text-center py-4 border border-dashed rounded-xl">
-                    ยังไม่มีรายการในตะกร้า — สแกน QR หรือพิมพ์รหัสเพื่อเพิ่มได้เลย
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {cart.map((c) => (
-                      <div key={c.id} className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
-                        <div>
-                          <strong className="text-emerald-950">{c.id}</strong> • {c.category}
-                          <div className="text-slate-500">{c.model}</div>
-                        </div>
-                        <button type="button" onClick={() => setCart((prev) => prev.filter((x) => x.id !== c.id))} className="text-red-600 font-bold px-2 py-1">ลบ</button>
-                      </div>
-                    ))}
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <button type="button" onClick={() => startLiveCam('batch')} className="py-2.5 rounded-xl border border-emerald-400 text-emerald-800 font-bold text-xs">
-                        + สแกนเพิ่มอีกชิ้น
-                      </button>
-                      <button type="button" onClick={() => prepareFormFromItems(cart)} className="py-2.5 rounded-xl bg-emerald-500 text-white font-bold text-xs shadow-sm">
-                        ถัดไป: กรอกข้อมูล ({cart.length})
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        )}
-
-        {step === 'form' && primaryItem && (
-          <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-sm space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-bold text-slate-900">
-                {primaryItem.status === 'ว่าง'
-                  ? `กรอกข้อมูลการยืม (${cart.length} ชิ้น)`
-                  : primaryItem.status === 'กำลังใช้งาน'
-                  ? `บันทึกการคืนอุปกรณ์ (${cart.length} ชิ้น)`
-                  : 'อุปกรณ์ส่งซ่อม'}
-              </h2>
-              <button onClick={() => setStep('scan')} className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 font-semibold">
-                {scanMode === 'batch' ? 'กลับไปเพิ่ม/แก้ตะกร้า' : 'สแกนใหม่'}
-              </button>
-            </div>
-
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
-              {cart.map((c) => (
-                <div key={c.id} className="flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2">
-                    {c.device_photo_url && (
-                      <img src={c.device_photo_url} alt={c.id} className="w-9 h-9 rounded-lg object-cover border border-emerald-200" />
-                    )}
-                    <div>
-                      <span className="font-bold text-emerald-950">{c.id}</span> • {c.category}
-                      <div className="text-slate-600">{c.model}</div>
-                    </div>
-                  </div>
-                  <span className="font-bold px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-emerald-800">{c.status}</span>
-                </div>
-              ))}
-            </div>
-
-            {statusMsg && <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl p-2.5">{statusMsg}</div>}
-
-            {primaryItem.status === 'ว่าง' && (
-              <form onSubmit={handleBorrowSubmit} className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">1. ชื่อผู้ยืม *</label>
-                    <input required value={borrowerName} onChange={(e) => setBorrowerName(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" placeholder="ชื่อ-นามสกุล พขร." />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">2. เบอร์โทรติดต่อ *</label>
-                    <input required type="tel" value={borrowerPhone} onChange={(e) => setBorrowerPhone(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" placeholder="08x-xxx-xxxx" />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">3. เลขทะเบียนรถ *</label>
-                  <input required value={vehicleNo} onChange={(e) => setVehicleNo(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" placeholder="เช่น 70-4821 กทม." />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">4. วัน-เวลายืม *</label>
-                    <input required type="datetime-local" value={borrowedAt} onChange={(e) => setBorrowedAt(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">ยืมกี่วัน *</label>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setBorrowDays(String(Math.max(1, parsedBorrowDays - 1)))}
-                        className="w-9 h-9 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-base shrink-0"
-                        aria-label="ลดจำนวนวัน"
-                      >−</button>
-                      <input
-                        required
-                        type="text"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        value={borrowDays}
-                        onFocus={(e) => e.currentTarget.select()}
-                        onChange={(e) => {
-                          const raw = e.target.value.replace(/\D/g, '').slice(0, 2);
-                          setBorrowDays(raw);
-                        }}
-                        onBlur={() => {
-                          const n = parseInt(borrowDays, 10);
-                          setBorrowDays(String(Math.min(30, Math.max(1, isNaN(n) ? 1 : n))));
-                        }}
-                        className="w-full min-w-0 px-2 py-2 rounded-xl border border-slate-300 text-sm text-center font-semibold"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setBorrowDays(String(Math.min(30, parsedBorrowDays + 1)))}
-                        className="w-9 h-9 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-base shrink-0"
-                        aria-label="เพิ่มจำนวนวัน"
-                      >+</button>
-                    </div>
-                  </div>
-                </div>
-                <div className="text-xs bg-emerald-50 text-emerald-900 border border-emerald-200 rounded-xl p-2.5">
-                  กำหนดคืน: <strong>{calcDueDate(borrowedAt, parsedBorrowDays)}</strong> (หากเกินกำหนด เจ้าหน้าที่จะติดต่อกลับ)
-                </div>
-                <div className="space-y-2">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    5. รูปถ่ายอุปกรณ์ทั้งหมดที่ยืม (ถ่ายรูปรวมได้เลย เช่น เท็ม + ถังไก่) *
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="cursor-pointer flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold shadow-sm transition">
-                      <span>ถ่ายรูปใหม่</span>
-                      <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { handleSelectPhoto(e.target.files?.[0], 'borrow'); e.target.value = ''; }} />
-                    </label>
-                    <label className="cursor-pointer flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white hover:bg-emerald-50 border-2 border-emerald-400 text-emerald-800 text-xs font-bold transition">
-                      <span>เลือกรูปจากอัลบั้ม</span>
-                      <input type="file" accept="image/*" className="hidden" onChange={(e) => { handleSelectPhoto(e.target.files?.[0], 'borrow'); e.target.value = ''; }} />
-                    </label>
-                  </div>
-                  {photoPreview && <img src={photoPreview} alt="preview" className="w-full h-44 object-cover rounded-xl border border-emerald-200" />}
-                  {aiInspecting && (
-                    <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-800 font-semibold animate-pulse">
-                      AI กำลังตรวจสอบว่าในรูปมีอุปกรณ์อะไรบ้าง...
-                    </div>
-                  )}
-                  {aiInspectResult && !aiInspecting && (
-                    <div className={`p-3 rounded-xl border text-xs space-y-2 ${
-                      aiInspectResult.isClear
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                        : 'bg-amber-50 border-amber-300 text-amber-900'
-                    }`}>
-                      <div className="font-bold">AI ตรวจพบในรูป:</div>
-                      {aiInspectResult.detectedItems.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {aiInspectResult.detectedItems.map((d, i) => (
-                            <span key={i} className="px-2.5 py-1 rounded-full bg-white border border-emerald-300 text-emerald-900 font-bold text-[11px]">
-                              {d.name} × {d.count}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      {aiInspectResult.summary && <p className="text-[11px]">{aiInspectResult.summary}</p>}
-                    </div>
-                  )}
-                  {aiInspectErr && !aiInspecting && (
-                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
-                      หมายเหตุ AI: {aiInspectErr} (ยังกดยืนยันการยืมได้ตามปกติ)
-                    </div>
-                  )}
-                </div>
-                <button type="submit" disabled={loading} className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm disabled:opacity-50">
-                  {loading ? 'กำลังบันทึก...' : `ยืนยันการยืมทั้งหมด (${cart.length} ชิ้น)`}
-                </button>
-              </form>
-            )}
-
-            {primaryItem.status === 'กำลังใช้งาน' && (
-              <form onSubmit={handleReturnSubmit} className="space-y-3">
-                <div className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1">
-                  <div>ผู้ยืม: <strong>{primaryItem.borrower_name}</strong> ({primaryItem.borrower_phone || '-'})</div>
-                  <div>ทะเบียน: <strong>{primaryItem.vehicle_no}</strong> • กำหนดคืน: <strong>{primaryItem.due_date}</strong></div>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">1. ชื่อผู้คืน *</label>
-                  <input required value={returnerName} onChange={(e) => setReturnerName(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
-                </div>
-                <div className="space-y-2">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    2. รูปถ่ายอุปกรณ์ตอนคืน (ถ่ายรูปรวมได้เลย เช่น เท็ม + ถังไก่) *
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="cursor-pointer flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold shadow-sm transition">
-                      <span>ถ่ายรูปใหม่</span>
-                      <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { handleSelectPhoto(e.target.files?.[0], 'return'); e.target.value = ''; }} />
-                    </label>
-                    <label className="cursor-pointer flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white hover:bg-emerald-50 border-2 border-emerald-400 text-emerald-800 text-xs font-bold transition">
-                      <span>เลือกรูปจากอัลบั้ม</span>
-                      <input type="file" accept="image/*" className="hidden" onChange={(e) => { handleSelectPhoto(e.target.files?.[0], 'return'); e.target.value = ''; }} />
-                    </label>
-                  </div>
-                  {photoPreview && <img src={photoPreview} alt="preview" className="w-full h-44 object-cover rounded-xl border border-emerald-200" />}
-                  {aiInspecting && (
-                    <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-800 font-semibold animate-pulse">
-                      AI กำลังตรวจสอบว่าในรูปมีอุปกรณ์อะไรบ้าง...
-                    </div>
-                  )}
-                  {aiInspectResult && !aiInspecting && (
-                    <div className={`p-3 rounded-xl border text-xs space-y-2 ${
-                      aiInspectResult.isClear && aiInspectResult.condition === 'ปกติ'
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                        : 'bg-amber-50 border-amber-300 text-amber-900'
-                    }`}>
-                      <div className="flex items-center justify-between gap-2 font-bold">
-                        <span>AI ตรวจพบในรูป ({aiInspectResult.condition})</span>
-                        {aiInspectResult.detectedCode && (
-                          <span className="px-2 py-0.5 rounded-full bg-white/80 text-[10px] font-mono">รหัส: {aiInspectResult.detectedCode}</span>
-                        )}
-                      </div>
-                      {aiInspectResult.detectedItems.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {aiInspectResult.detectedItems.map((d, i) => (
-                            <span key={i} className="px-2.5 py-1 rounded-full bg-white border border-emerald-300 text-emerald-900 font-bold text-[11px]">
-                              {d.name} × {d.count}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      {aiInspectResult.summary && <p className="text-[11px]">{aiInspectResult.summary}</p>}
-                    </div>
-                  )}
-                  {aiInspectErr && !aiInspecting && (
-                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
-                      หมายเหตุ AI: {aiInspectErr} (ยังกดยืนยันการคืนได้ตามปกติ)
-                    </div>
-                  )}
-                </div>
-                <button type="submit" disabled={loading} className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm disabled:opacity-50">
-                  {loading ? 'กำลังบันทึก...' : `ยืนยันการคืนทั้งหมด (${cart.length} ชิ้น)`}
-                </button>
-              </form>
-            )}
-
-            {primaryItem.status !== 'ว่าง' && primaryItem.status !== 'กำลังใช้งาน' && (
-              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-center space-y-2">
-                <div className="text-sm font-bold text-amber-900">อุปกรณ์นี้อยู่ในสถานะ: {primaryItem.status}</div>
-                <p className="text-xs text-amber-800">
-                  {primaryItem.status === 'รอตรวจรับ'
-                    ? 'รายการนี้ถูกคืนแล้ว กำลังรอเจ้าหน้าที่ตรวจรับเข้าคลัง จึงยังไม่สามารถยืมซ้ำได้'
-                    : 'อุปกรณ์นี้ยังไม่พร้อมใช้งาน กรุณาติดต่อเจ้าหน้าที่'}
-                </p>
-              </div>
-            )}
+        {statusMsg && (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-900 flex items-center justify-between gap-2">
+            <span>{statusMsg}</span>
+            <button type="button" onClick={() => setStatusMsg('')} className="text-amber-700 font-bold px-1">
+              ✕
+            </button>
           </div>
         )}
 
-        {step === 'receipt' && receipt && (
-          <div className="bg-white rounded-2xl border border-emerald-200 p-6 shadow-sm text-center space-y-4">
-            <div className="w-14 h-14 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-2xl font-bold">✓</div>
-            <h2 className="text-lg font-bold text-emerald-900">
-              {receipt.action === 'ยืม' ? `บันทึกการยืมสำเร็จ (${receipt.items.length} ชิ้น)` : `บันทึกการคืนสำเร็จ (${receipt.items.length} ชิ้น)`}
-            </h2>
-            <div className="text-left text-sm bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-1.5">
-              <div><strong>รายการอุปกรณ์:</strong></div>
-              <ul className="list-disc list-inside text-xs text-slate-700 space-y-0.5">
-                {receipt.items.map((it: any) => (
-                  <li key={it.id}><strong>{it.id}</strong> ({it.category} • {it.model})</li>
-                ))}
-              </ul>
-              <div className="pt-1"><strong>ผู้ดำเนินการ:</strong> {receipt.personName}</div>
-              <div><strong>ทะเบียนรถ:</strong> {receipt.vehicleNo}</div>
-              {receipt.dueDate && <div><strong>กำหนดคืน:</strong> {receipt.dueDate}</div>}
-              {receipt.aiSummary && (
-                <div className="mt-1.5 p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
-                  <strong>ตรวจพบในรูป:</strong> {receipt.aiSummary}
+        {mode !== 'receipt' && (
+          <div className="grid grid-cols-2 gap-2 bg-white p-1.5 rounded-2xl border border-emerald-200 shadow-sm">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('borrow');
+                setStatusMsg('');
+              }}
+              className={`py-2.5 rounded-xl text-sm font-extrabold transition ${
+                mode === 'borrow' ? 'bg-emerald-500 text-white shadow' : 'text-slate-600 hover:bg-emerald-50'
+              }`}
+            >
+              เบิก-ยืมอุปกรณ์
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('return');
+                setStatusMsg('');
+              }}
+              className={`py-2.5 rounded-xl text-sm font-extrabold transition ${
+                mode === 'return' ? 'bg-teal-600 text-white shadow' : 'text-slate-600 hover:bg-emerald-50'
+              }`}
+            >
+              คืนอุปกรณ์ ({busyItems.length})
+            </button>
+          </div>
+        )}
+
+        {/* BORROW FORM (Google Form Tick-Box Style) */}
+        {mode === 'borrow' && (
+          <form onSubmit={handleBorrowSubmit} className="space-y-4">
+            <div className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-2.5 shadow-sm">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-extrabold text-emerald-950">1. ติ๊กเลือกอุปกรณ์หลัก / Data Logger (ที่ว่าง)</div>
+                <span className="text-[11px] font-semibold text-emerald-700">ว่าง {availableItems.length} รายการ</span>
+              </div>
+              {fetchingItems ? (
+                <div className="text-xs text-slate-400 text-center py-4">กำลังโหลดรายการอุปกรณ์...</div>
+              ) : availableItems.length === 0 ? (
+                <div className="text-xs text-slate-400 text-center py-4 bg-slate-50 rounded-xl">ไม่มีอุปกรณ์หลักว่างในขณะนี้</div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2 max-h-64 overflow-y-auto pr-0.5">
+                  {availableItems.map((it) => {
+                    const checked = selectedBorrowIds.includes(it.id);
+                    return (
+                      <button
+                        key={it.id}
+                        type="button"
+                        onClick={() => toggleBorrowId(it.id)}
+                        className={`w-full text-left px-3 py-2.5 rounded-xl border-2 transition flex items-center justify-between ${
+                          checked ? 'bg-emerald-50 border-emerald-500' : 'bg-white border-slate-200 hover:border-emerald-300'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-5 h-5 rounded-md flex items-center justify-center text-xs font-extrabold shrink-0 ${
+                              checked ? 'bg-emerald-500 text-white' : 'border-2 border-slate-300 bg-white'
+                            }`}
+                          >
+                            {checked ? '✓' : ''}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-mono font-bold text-sm text-slate-900 truncate">{it.id}</div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {it.category} {it.model ? `• ${it.model}` : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold shrink-0">
+                          ว่าง
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
-              {receipt.action === 'คืน' && <div className="text-amber-700 font-semibold">สถานะ: ส่งคืนแล้ว (รอเจ้าหน้าที่ตรวจรับ)</div>}
             </div>
-            <button onClick={() => { setStep('scan'); setManualCode(''); setCart([]); setStatusMsg(''); setPhotoFile(null); if (photoPreview) URL.revokeObjectURL(photoPreview); setPhotoPreview(''); }} className="w-full py-2.5 rounded-xl bg-emerald-500 text-white font-bold text-sm">
-              เสร็จสิ้น / สแกนรายการถัดไป
+
+            <div className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-2.5 shadow-sm">
+              <div className="text-xs font-extrabold text-emerald-950">2. ติ๊กเลือกอุปกรณ์อื่นๆ ที่หยิบไปด้วย (ถ้ามี)</div>
+              <div className="grid grid-cols-2 gap-2">
+                {EXTRA_GEARS.map((gear) => {
+                  const qty = selectedExtras[gear] || 0;
+                  const active = qty > 0;
+                  return (
+                    <div
+                      key={gear}
+                      className={`rounded-xl border-2 p-2.5 transition ${
+                        active ? 'bg-emerald-50 border-emerald-500' : 'bg-white border-slate-200'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleExtraGear(gear)}
+                        className="w-full flex items-center gap-2 text-left"
+                      >
+                        <span
+                          className={`w-4 h-4 rounded flex items-center justify-center text-[10px] font-extrabold shrink-0 ${
+                            active ? 'bg-emerald-500 text-white' : 'border-2 border-slate-300'
+                          }`}
+                        >
+                          {active ? '✓' : ''}
+                        </span>
+                        <span className="text-xs font-bold text-slate-800 truncate">{gear}</span>
+                      </button>
+                      {active && (
+                        <div className="mt-2 flex items-center justify-between bg-white rounded-lg border border-emerald-200 px-1.5 py-0.5">
+                          <button
+                            type="button"
+                            onClick={() => stepExtraGear(gear, -1)}
+                            className="w-7 h-7 rounded text-emerald-800 font-extrabold hover:bg-emerald-50"
+                          >
+                            −
+                          </button>
+                          <span className="text-xs font-extrabold text-emerald-900">{qty}</span>
+                          <button
+                            type="button"
+                            onClick={() => stepExtraGear(gear, 1)}
+                            className="w-7 h-7 rounded text-emerald-800 font-extrabold hover:bg-emerald-50"
+                          >
+                            +
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-3 shadow-sm">
+              <div className="text-xs font-extrabold text-emerald-950">3. ข้อมูล พขร. (จำค่าเก่าให้ แต่แก้ไขได้ทันที)</div>
+              <div className="space-y-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">ชื่อ-นามสกุล พขร. *</label>
+                  <input
+                    required
+                    value={borrowerName}
+                    onChange={(e) => setBorrowerName(e.target.value)}
+                    placeholder="ชื่อ-นามสกุล พขร."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">เบอร์โทรติดต่อ * (ซ่อนในใบเสร็จ)</label>
+                    <input
+                      required
+                      type="tel"
+                      value={borrowerPhone}
+                      onChange={(e) => setBorrowerPhone(e.target.value)}
+                      placeholder="08x-xxx-xxxx"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">เลขทะเบียนรถ *</label>
+                    <input
+                      required
+                      value={vehicleNo}
+                      onChange={(e) => setVehicleNo(e.target.value)}
+                      placeholder="เช่น 70-4821 กทม."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-1 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-700">ยืมกี่วัน *</span>
+                  <span className="text-emerald-800 font-semibold">
+                    กำหนดคืน: {formatThaiDate(calcDueDateIso(parsedBorrowDays))}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {['1', '2', '3'].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => {
+                        setCustomDaysMode(false);
+                        setBorrowDays(d);
+                      }}
+                      className={`py-2 rounded-xl text-xs font-extrabold border-2 transition ${
+                        !customDaysMode && borrowDays === d
+                          ? 'bg-emerald-500 text-white border-emerald-500'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
+                      }`}
+                    >
+                      {d} วัน
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setCustomDaysMode(true)}
+                    className={`py-2 rounded-xl text-xs font-extrabold border-2 transition ${
+                      customDaysMode
+                        ? 'bg-emerald-500 text-white border-emerald-500'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
+                    }`}
+                  >
+                    อื่นๆ
+                  </button>
+                </div>
+                {customDaysMode && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <span className="text-xs text-slate-600">ระบุจำนวนวัน:</span>
+                    <button
+                      type="button"
+                      onClick={() => setBorrowDays(String(Math.max(1, parsedBorrowDays - 1)))}
+                      className="w-8 h-8 rounded-lg border border-slate-300 bg-slate-50 font-bold"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      value={borrowDays}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setBorrowDays(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                      onBlur={() => {
+                        const n = parseInt(borrowDays, 10);
+                        setBorrowDays(String(Math.min(30, Math.max(1, isNaN(n) ? 1 : n))));
+                      }}
+                      className="w-16 px-2 py-1.5 rounded-xl border border-slate-300 text-sm text-center font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setBorrowDays(String(Math.min(30, parsedBorrowDays + 1)))}
+                      className="w-8 h-8 rounded-lg border border-slate-300 bg-slate-50 font-bold"
+                    >
+                      +
+                    </button>
+                    <span className="text-xs text-slate-600">วัน</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-2.5 shadow-sm">
+              <div className="text-xs font-extrabold text-emerald-950">4. แนบรูปถ่ายรวมอุปกรณ์ทั้งหมด *</div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="cursor-pointer py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold text-center shadow-sm transition">
+                  ถ่ายรูปใหม่
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleSelectPhoto(e.target.files?.[0], 'borrow');
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <label className="cursor-pointer py-2.5 px-3 rounded-xl bg-white hover:bg-emerald-50 border-2 border-emerald-400 text-emerald-800 text-xs font-bold text-center transition">
+                  เลือกรูปจากอัลบั้ม
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleSelectPhoto(e.target.files?.[0], 'borrow');
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+              {photoPreview && (
+                <img src={photoPreview} alt="preview" className="w-full h-44 object-cover rounded-xl border border-emerald-200" />
+              )}
+              {aiInspecting && (
+                <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-800 font-semibold animate-pulse">
+                  AI กำลังช่วยดูรายการของในรูป... (กดยืนยันได้เลยไม่ต้องรอ)
+                </div>
+              )}
+              {aiInspectResult && !aiInspecting && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1.5">
+                  <div className="font-bold">AI ตรวจพบในรูป:</div>
+                  {aiInspectResult.detectedItems.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {aiInspectResult.detectedItems.map((d, i) => (
+                        <span
+                          key={i}
+                          className="px-2.5 py-0.5 rounded-full bg-white border border-emerald-300 text-emerald-900 font-bold text-[11px]"
+                        >
+                          {d.name} × {d.count}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {aiInspectResult.summary && <p className="text-[11px]">{aiInspectResult.summary}</p>}
+                </div>
+              )}
+              {aiInspectErr && !aiInspecting && (
+                <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-500">
+                  หมายเหตุ AI: {aiInspectErr} (กดยืนยันได้ตามปกติ)
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-lg disabled:opacity-50 transition"
+            >
+              {loading ? 'กำลังบันทึก...' : 'ยืนยันการเบิก-ยืม'}
+            </button>
+          </form>
+        )}
+
+        {/* RETURN FORM */}
+        {mode === 'return' && (
+          <form onSubmit={handleReturnSubmit} className="space-y-4">
+            <div className="bg-white rounded-2xl border border-teal-200 p-4 space-y-2.5 shadow-sm">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-extrabold text-teal-950">1. ติ๊กเลือกรายการที่นำมาคืน</div>
+                <span className="text-[11px] font-semibold text-teal-700">ค้างยืม {busyItems.length} รายการ</span>
+              </div>
+              {fetchingItems ? (
+                <div className="text-xs text-slate-400 text-center py-4">กำลังโหลดรายการ...</div>
+              ) : busyItems.length === 0 ? (
+                <div className="text-xs text-slate-400 text-center py-5 bg-slate-50 rounded-xl">ไม่มีอุปกรณ์ค้างยืมในระบบ</div>
+              ) : (
+                <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
+                  {busyItems.map((it) => {
+                    const checked = selectedReturnIds.includes(it.id);
+                    return (
+                      <button
+                        key={it.id}
+                        type="button"
+                        onClick={() => toggleReturnId(it)}
+                        className={`w-full text-left p-3 rounded-xl border-2 transition ${
+                          checked ? 'bg-teal-50 border-teal-500' : 'bg-white border-slate-200 hover:border-teal-300'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <span
+                              className={`mt-0.5 w-5 h-5 rounded-md flex items-center justify-center text-xs font-extrabold shrink-0 ${
+                                checked ? 'bg-teal-600 text-white' : 'border-2 border-slate-300 bg-white'
+                              }`}
+                            >
+                              {checked ? '✓' : ''}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-mono font-bold text-sm text-slate-900">
+                                {it.id} <span className="font-sans text-xs font-normal text-slate-500">({it.category})</span>
+                              </div>
+                              <div className="text-xs text-slate-700 font-semibold">
+                                {it.borrower_name || '-'} • {it.vehicle_no || '-'}
+                              </div>
+                              {it.note && <div className="text-[11px] text-teal-700 truncate mt-0.5">{it.note}</div>}
+                            </div>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 text-[10px] font-bold shrink-0">
+                            กำลังใช้
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white rounded-2xl border border-teal-200 p-4 space-y-3 shadow-sm">
+              <div className="text-xs font-extrabold text-teal-950">2. ชื่อผู้คืน &amp; แนบรูปถ่ายตอนคืน *</div>
+              <input
+                required
+                value={returnerName}
+                onChange={(e) => setReturnerName(e.target.value)}
+                placeholder="ชื่อ-นามสกุลผู้คืน"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <label className="cursor-pointer py-2.5 px-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold text-center shadow-sm transition">
+                  ถ่ายรูปใหม่
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleSelectPhoto(e.target.files?.[0], 'return');
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <label className="cursor-pointer py-2.5 px-3 rounded-xl bg-white hover:bg-teal-50 border-2 border-teal-400 text-teal-800 text-xs font-bold text-center transition">
+                  เลือกรูปจากอัลบั้ม
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleSelectPhoto(e.target.files?.[0], 'return');
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+              {photoPreview && (
+                <img src={photoPreview} alt="preview" className="w-full h-44 object-cover rounded-xl border border-teal-200" />
+              )}
+              {aiInspecting && (
+                <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-800 font-semibold animate-pulse">
+                  AI กำลังช่วยดูรายการและสภาพอุปกรณ์ในรูป... (กดยืนยันได้เลยไม่ต้องรอ)
+                </div>
+              )}
+              {aiInspectResult && !aiInspecting && (
+                <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 space-y-1.5">
+                  <div className="font-bold">AI ตรวจพบในรูป ({aiInspectResult.condition}):</div>
+                  {aiInspectResult.detectedItems.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {aiInspectResult.detectedItems.map((d, i) => (
+                        <span
+                          key={i}
+                          className="px-2.5 py-0.5 rounded-full bg-white border border-teal-300 text-teal-900 font-bold text-[11px]"
+                        >
+                          {d.name} × {d.count}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {aiInspectResult.summary && <p className="text-[11px]">{aiInspectResult.summary}</p>}
+                </div>
+              )}
+              {aiInspectErr && !aiInspecting && (
+                <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-500">
+                  หมายเหตุ AI: {aiInspectErr} (กดยืนยันได้ตามปกติ)
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3.5 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-sm shadow-lg disabled:opacity-50 transition"
+            >
+              {loading ? 'กำลังบันทึก...' : 'ยืนยันการคืนอุปกรณ์'}
+            </button>
+          </form>
+        )}
+
+        {/* LINE-READY RECEIPT (Includes Photo, Hides Phone Number) */}
+        {mode === 'receipt' && receipt && (
+          <div className="bg-white rounded-2xl border-2 border-emerald-400 p-4 shadow-md space-y-3">
+            <div className="flex items-center justify-between border-b border-emerald-100 pb-2.5">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-full bg-emerald-500 text-white flex items-center justify-center font-extrabold text-lg shrink-0">
+                  ✓
+                </span>
+                <div>
+                  <div className="font-extrabold text-emerald-950 text-sm">
+                    {receipt.action === 'ยืม' ? 'ใบยืนยันการเบิก-ยืมอุปกรณ์' : 'ใบยืนยันการคืนอุปกรณ์'}
+                  </div>
+                  <div className="text-[11px] text-slate-500">{receipt.timestamp}</div>
+                </div>
+              </div>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                ซ่อนเบอร์แล้ว
+              </span>
+            </div>
+
+            {(receipt.localPhoto || receipt.photoUrl) && (
+              <img
+                src={receipt.localPhoto || receipt.photoUrl}
+                alt="equipment evidence"
+                className="w-full h-44 object-cover rounded-xl border border-slate-200"
+              />
+            )}
+
+            <div className="bg-slate-50 rounded-xl p-3.5 text-xs space-y-1.5 border border-slate-200">
+              <div>
+                <span className="text-slate-500">ผู้ดำเนินการ:</span>{' '}
+                <strong className="text-slate-900">{receipt.personName}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500">ทะเบียนรถ:</span>{' '}
+                <strong className="text-slate-900">{receipt.vehicleNo}</strong>
+              </div>
+              {receipt.dueDate && (
+                <div>
+                  <span className="text-slate-500">กำหนดคืน:</span>{' '}
+                  <strong className="text-emerald-800">
+                    {formatThaiDate(receipt.dueDate)} ({receipt.borrowDays} วัน)
+                  </strong>
+                </div>
+              )}
+
+              <div className="pt-1.5 border-t border-slate-200">
+                <div className="text-slate-500 font-semibold mb-1">รายการอุปกรณ์:</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(receipt.items || []).map((it: any) => (
+                    <span
+                      key={it.id}
+                      className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-bold text-[11px]"
+                    >
+                      {it.id} ({it.category})
+                    </span>
+                  ))}
+                  {(receipt.extras || []).map((ex: string, idx: number) => (
+                    <span
+                      key={idx}
+                      className="px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-900 font-bold text-[11px]"
+                    >
+                      {ex}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {receipt.aiSummary && (
+                <div className="pt-1.5 text-[11px] text-emerald-800">
+                  <strong>AI ตรวจพบในรูป:</strong> {receipt.aiSummary}
+                </div>
+              )}
+
+              {receipt.action === 'คืน' && (
+                <div className="pt-1 text-[11px] font-bold text-amber-700">
+                  {receipt.hasDataLogger
+                    ? 'สถานะ Data Logger: ส่งคืนแล้ว (รอเจ้าหน้าที่ตรวจรับ)'
+                    : 'สถานะ: คืนสำเร็จ พร้อมใช้งานทันที'}
+                </div>
+              )}
+            </div>
+
+            <div className="text-center text-[11px] font-semibold text-emerald-800 bg-emerald-50 rounded-xl py-2 px-3">
+              แคปหน้าจอนี้รูปเดียวส่งเข้ากลุ่ม LINE ได้เลยครับ
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (photoPreview) URL.revokeObjectURL(photoPreview);
+                setPhotoPreview('');
+                setReceipt(null);
+                setMode('borrow');
+                setStatusMsg('');
+              }}
+              className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs"
+            >
+              เสร็จสิ้น / กลับหน้าหลัก
             </button>
           </div>
         )}
       </main>
+
+      {/* Optional QR Scanner Modal */}
+      {showQrModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b flex items-center justify-between">
+              <span className="font-bold text-sm text-emerald-950">สแกน QR อุปกรณ์</span>
+              <button
+                type="button"
+                onClick={() => {
+                  stopCamera();
+                  setShowQrModal(false);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold text-slate-700"
+              >
+                ปิด
+              </button>
+            </div>
+            <div className="p-3 bg-black">
+              <video ref={videoRef} playsInline muted className="w-full h-64 object-cover rounded-xl" />
+            </div>
+            <div className="p-3 text-center text-xs text-slate-500">
+              ส่องกล้องไปที่ QR Code บนตัวอุปกรณ์ ระบบจะติ๊กเลือกให้อัตโนมัติ
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
