@@ -107,6 +107,7 @@ export default function AdminPage() {
   const [cardSlide, setCardSlide] = useState<Record<string, number>>({});
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
   const [previewMedia, setPreviewMedia] = useState<{ title: string; subtitle: string; url: string; isQr?: boolean } | null>(null);
+  const [detailLog, setDetailLog] = useState<any | null>(null);
   const [logSearch, setLogSearch] = useState('');
   const [logCategory, setLogCategory] = useState('ทั้งหมด');
   const [logAction, setLogAction] = useState('ทั้งหมด');
@@ -1230,7 +1231,7 @@ export default function AdminPage() {
                     <th className="p-3">รายการ</th>
                     <th className="p-3">อุปกรณ์ / หมวดหมู่</th>
                     <th className="p-3">ผู้ดำเนินการ / เบอร์โทร</th>
-                    <th className="p-3">รูปถ่าย</th>
+                    <th className="p-3">รายละเอียด</th>
                     <th className="p-3 text-right">ลบ</th>
                   </tr>
                 </thead>
@@ -1257,9 +1258,20 @@ export default function AdminPage() {
                             {l.action}
                           </span>
                         </td>
-                        <td className="p-3 text-xs"><strong>{l.item_id}</strong> ({l.category})</td>
+                        <td className="p-3 text-xs">
+                          <div><strong>{l.item_id}</strong> ({l.category})</div>
+                          {l.note && <div className="text-[11px] text-slate-500 max-w-xs truncate mt-0.5">{l.note}</div>}
+                        </td>
                         <td className="p-3 text-xs">{l.person_name} {l.phone ? `• ${l.phone}` : ''}<div>{l.vehicle_no}</div></td>
-                        <td className="p-3 text-xs">{l.photo_url ? <a href={l.photo_url} target="_blank" className="text-emerald-700 font-bold underline">ดูรูป</a> : '-'}</td>
+                        <td className="p-3 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setDetailLog(l)}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold whitespace-nowrap transition"
+                          >
+                            รายละเอียด{l.photo_url ? ' + รูป' : ''}
+                          </button>
+                        </td>
                         <td className="p-3 text-right">
                           <button onClick={() => deleteSingleLog(l.id)} className="px-2 py-1 rounded-lg border border-red-200 text-red-600 text-xs font-semibold hover:bg-red-50">ลบ</button>
                         </td>
@@ -1638,6 +1650,162 @@ export default function AdminPage() {
           </form>
         </div>
       )}
+      {/* Log Detail Modal */}
+      {detailLog && (() => {
+        const rawNote = String(detailLog.note || '');
+        const extrasMatch = rawNote.match(/ของเสริม:\s*([^•]+)/);
+        const parsedExtras = extrasMatch
+          ? extrasMatch[1].split(',').map((s: string) => s.trim()).filter(Boolean)
+          : (detailLog.item_id === 'อุปกรณ์เสริม' && detailLog.category
+              ? String(detailLog.category).split(',').map((s: string) => s.trim()).filter(Boolean)
+              : []);
+        const formattedDue = detailLog.due_date
+          ? (() => {
+              const d = new Date(`${detailLog.due_date}T00:00:00`);
+              return isNaN(d.getTime())
+                ? detailLog.due_date
+                : d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
+            })()
+          : '-';
+        const actionBadgeCls =
+          detailLog.action === 'ยืม'
+            ? 'bg-teal-100 text-teal-800'
+            : detailLog.action === 'ตรวจรับชำรุด'
+            ? 'bg-rose-100 text-rose-800'
+            : 'bg-emerald-100 text-emerald-800';
+
+        return (
+          <div
+            className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 no-print"
+            onClick={() => setDetailLog(null)}
+          >
+            <div
+              className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-3 bg-emerald-50/60">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${actionBadgeCls}`}>
+                      {detailLog.action}
+                    </span>
+                    {detailLog.tx_code && (
+                      <span className="font-mono text-xs font-semibold text-slate-500">{detailLog.tx_code}</span>
+                    )}
+                  </div>
+                  <div className="text-xs text-slate-600 mt-1">
+                    {new Date(detailLog.created_at).toLocaleString('th-TH')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailLog(null)}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 text-xs font-bold"
+                >
+                  ปิด
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-4 text-sm">
+                {/* รายการอุปกรณ์ */}
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-slate-500">รายการอุปกรณ์</div>
+                  <div className="flex flex-wrap gap-2">
+                    {detailLog.item_id && detailLog.item_id !== 'อุปกรณ์เสริม' && (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">
+                        <span className="font-mono">{detailLog.item_id}</span>
+                        {detailLog.category && <span className="text-emerald-700 font-normal">({detailLog.category})</span>}
+                      </span>
+                    )}
+                    {parsedExtras.map((ex: string, i: number) => (
+                      <span
+                        key={i}
+                        className="inline-flex items-center px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-900 text-xs font-bold"
+                      >
+                        {ex}
+                      </span>
+                    ))}
+                    {detailLog.item_id === 'อุปกรณ์เสริม' && parsedExtras.length === 0 && (
+                      <span className="inline-flex items-center px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold">
+                        {detailLog.category || 'อุปกรณ์เสริม'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* ข้อมูลผู้ดำเนินการและกำหนดคืน */}
+                <div className="grid grid-cols-2 gap-3 bg-slate-50 border border-slate-100 rounded-xl p-3.5 text-xs">
+                  <div>
+                    <div className="text-slate-400">ผู้ดำเนินการ</div>
+                    <div className="font-bold text-slate-800 mt-0.5">{detailLog.person_name || '-'}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">เบอร์โทร</div>
+                    <div className="font-bold text-slate-800 mt-0.5">
+                      {detailLog.phone ? (
+                        <a href={`tel:${detailLog.phone}`} className="text-emerald-700 underline">
+                          {detailLog.phone}
+                        </a>
+                      ) : '-'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">ทะเบียนรถ</div>
+                    <div className="font-bold text-slate-800 mt-0.5">{detailLog.vehicle_no || '-'}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">กำหนดคืน</div>
+                    <div className="font-bold text-slate-800 mt-0.5">
+                      {formattedDue}
+                      {detailLog.borrow_days ? ` (${detailLog.borrow_days} วัน)` : ''}
+                    </div>
+                  </div>
+                </div>
+
+                {/* หมายเหตุ */}
+                {rawNote && (
+                  <div className="space-y-1">
+                    <div className="text-xs font-bold text-slate-500">รายละเอียด / หมายเหตุ</div>
+                    <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-100 text-xs text-slate-700 whitespace-pre-wrap">
+                      {rawNote}
+                    </div>
+                  </div>
+                )}
+
+                {/* รูปถ่ายหลักฐาน */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-bold text-slate-500">รูปถ่ายหลักฐาน</div>
+                    {detailLog.photo_url && (
+                      <a
+                        href={detailLog.photo_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-bold text-emerald-700 hover:text-emerald-800 underline"
+                      >
+                        เปิดรูปขนาดเต็ม ↗
+                      </a>
+                    )}
+                  </div>
+                  {detailLog.photo_url ? (
+                    <a href={detailLog.photo_url} target="_blank" rel="noopener noreferrer" className="block">
+                      <img
+                        src={detailLog.photo_url}
+                        alt={`หลักฐาน ${detailLog.item_id}`}
+                        className="w-full max-h-80 object-contain rounded-xl border border-slate-200 bg-slate-50"
+                      />
+                    </a>
+                  ) : (
+                    <div className="p-6 text-center rounded-xl border border-dashed border-slate-200 text-xs text-slate-400">
+                      ไม่มีรูปถ่ายแนบในรายการนี้
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

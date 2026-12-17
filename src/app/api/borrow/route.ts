@@ -99,7 +99,7 @@ export async function POST(req: Request) {
           tx_code: `TX-${baseTs}`,
           action: 'ยืม',
           item_id: 'อุปกรณ์เสริม',
-          category: extras[0]?.split(' ')[0] || 'อุปกรณ์อื่นๆ',
+          category: extras.join(', ') || 'อุปกรณ์อื่นๆ',
           person_name: borrowerName,
           phone: borrowerPhone,
           vehicle_no: vehicleNo,

@@ -493,7 +493,7 @@ export default function DriverHomePage() {
     });
   }
 
-  const availableItems = allItems.filter((i) => i.status === 'ว่าง');
+  const availableItems = allItems.filter((i) => i.status === 'ว่าง' && String(i.category || '').toLowerCase().includes('data logger'));
   const busyItems = allItems
     .filter((i) => i.status === 'กำลังใช้งาน')
     .filter((i) => {
@@ -619,13 +619,13 @@ export default function DriverHomePage() {
           <form onSubmit={handleBorrowSubmit} className="space-y-4">
             <div className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-2.5 shadow-sm">
               <div className="flex items-center justify-between">
-                <div className="text-xs font-extrabold text-emerald-950">1. ติ๊กเลือกอุปกรณ์หลัก / Data Logger (ที่ว่าง)</div>
-                <span className="text-[11px] font-semibold text-emerald-700">ว่าง {availableItems.length} รายการ</span>
+                <div className="text-xs font-extrabold text-emerald-950">1. ติ๊กเลือก Data Logger (เท็ม) ที่ว่าง</div>
+                <span className="text-[11px] font-semibold text-emerald-700">ว่าง {availableItems.length} ตัว</span>
               </div>
               {fetchingItems ? (
                 <div className="text-xs text-slate-400 text-center py-4">กำลังโหลดรายการอุปกรณ์...</div>
               ) : availableItems.length === 0 ? (
-                <div className="text-xs text-slate-400 text-center py-4 bg-slate-50 rounded-xl">ไม่มีอุปกรณ์หลักว่างในขณะนี้</div>
+                <div className="text-xs text-slate-400 text-center py-4 bg-slate-50 rounded-xl">ไม่มี Data Logger ว่างในขณะนี้</div>
               ) : (
                 <div className="grid grid-cols-1 gap-2 max-h-64 overflow-y-auto pr-0.5">
                   {availableItems.map((it) => {
