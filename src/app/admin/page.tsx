@@ -575,14 +575,123 @@ export default function AdminPage() {
     }
   }
 
-  function exportCsv() {
-    const headers = ['Tx_Code', 'Action', 'Item_ID', 'Category', 'Person_Name', 'Phone', 'Vehicle_No', 'Days', 'Due_Date', 'Photo_URL', 'Note', 'Created_At'];
-    const rows = filteredLogs.map((l) => [l.tx_code, l.action, l.item_id, l.category, l.person_name, l.phone, l.vehicle_no, l.borrow_days, l.due_date, l.photo_url, l.note, l.created_at]);
-    const csv = '\uFEFF' + [headers, ...rows].map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+  function escHtml(v: unknown): string {
+    return String(v ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function formatThaiDateTime(iso?: string): string {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    return d.toLocaleString('th-TH', {
+      timeZone: 'Asia/Bangkok',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  }
+
+  function formatDueThai(ymd?: string): string {
+    if (!ymd) return '-';
+    const d = new Date(String(ymd).slice(0, 10) + 'T00:00:00');
+    if (isNaN(d.getTime())) return String(ymd);
+    return d.toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+
+  function exportExcel() {
+    const monthTitle = formatThaiMonth(logMonth);
+    const printedAt = formatThaiDateTime(new Date().toISOString());
+    const countBorrow = filteredLogs.filter((l) => l.action === 'ยืม').length;
+    const countReturn = filteredLogs.filter((l) => l.action === 'คืน').length;
+    const countPass = filteredLogs.filter((l) => l.action === 'ตรวจรับปกติ').length;
+    const countFail = filteredLogs.filter((l) => l.action === 'ตรวจรับชำรุด' || l.action === 'ส่งซ่อม').length;
+
+    const actionStyle = (act: string) => {
+      if (act === 'ยืม') return 'background:#ccfbf1;color:#0f766e;font-weight:bold;';
+      if (act === 'คืน') return 'background:#fef3c7;color:#b45309;font-weight:bold;';
+      if (act === 'ตรวจรับปกติ') return 'background:#dcfce7;color:#15803d;font-weight:bold;';
+      return 'background:#fee2e2;color:#b91c1c;font-weight:bold;';
+    };
+
+    const bodyRows = filteredLogs
+      .map((l, idx) => {
+        const bg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+        const photoCell = l.photo_url
+          ? `<a href="${escHtml(l.photo_url)}" style="color:#047857;font-weight:bold;text-decoration:underline;">ดูรูปภาพ</a>`
+          : '-';
+        return `
+          <tr style="background:${bg};">
+            <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${idx + 1}</td>
+            <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;white-space:nowrap;">${escHtml(formatThaiDateTime(l.created_at))}</td>
+            <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;${actionStyle(l.action)}">${escHtml(l.action || '-')}</td>
+            <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;mso-number-format:'\@';">${escHtml(l.item_id || '-')}</td>
+            <td style="border:1px solid #cbd5e1;padding:6px;">${escHtml(l.category || '-')}</td>
+            <td style="border:1px solid #cbd5e1;padding:6px;">${escHtml(l.person_name || '-')}</td>
+            <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;mso-number-format:'\@';">${escHtml(l.phone || '-')}</td>
+            <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;mso-number-format:'\@';">${escHtml(l.vehicle_no || '-')}</td>
+            <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${l.borrow_days ? escHtml(l.borrow_days) + ' วัน' : '-'}</td>
+            <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;white-space:nowrap;">${escHtml(formatDueThai(l.due_date))}</td>
+            <td style="border:1px solid #cbd5e1;padding:6px;">${escHtml(l.note || '-')}</td>
+            <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${photoCell}</td>
+          </tr>`;
+      })
+      .join('');
+
+    const html = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head>
+        <meta charset="utf-8" />
+        <style>
+          body { font-family: 'Tahoma', 'Sarabun', sans-serif; font-size: 11pt; color: #0f172a; }
+          table { border-collapse: collapse; width: 100%; }
+        </style>
+      </head>
+      <body>
+        <table>
+          <tr>
+            <td colspan="12" style="background:#065f46;color:#ffffff;font-size:15pt;font-weight:bold;padding:12px 10px;border:1px solid #065f46;">
+              รายงานประวัติการเบิก-คืนอุปกรณ์คลังสินค้า — WC Phattaraporn
+            </td>
+          </tr>
+          <tr>
+            <td colspan="12" style="background:#ecfdf5;color:#065f46;font-size:10.5pt;font-weight:bold;padding:8px 10px;border:1px solid #a7f3d0;">
+              ช่วงข้อมูล: ${escHtml(monthTitle)} &nbsp;|&nbsp; ส่งออกเมื่อ: ${escHtml(printedAt)} น. &nbsp;|&nbsp; รวมทั้งหมด: ${filteredLogs.length} รายการ (ยืม ${countBorrow} • คืน ${countReturn} • ตรวจรับปกติ ${countPass} • ชำรุด/ซ่อม ${countFail})
+            </td>
+          </tr>
+          <tr><td colspan="12" style="height:8px;"></td></tr>
+          <tr style="background:#047857;color:#ffffff;font-weight:bold;text-align:center;">
+            <th style="border:1px solid #065f46;padding:8px;width:48px;">ลำดับ</th>
+            <th style="border:1px solid #065f46;padding:8px;width:130px;">วัน-เวลา (ไทย)</th>
+            <th style="border:1px solid #065f46;padding:8px;width:95px;">รายการ</th>
+            <th style="border:1px solid #065f46;padding:8px;width:125px;">รหัสอุปกรณ์</th>
+            <th style="border:1px solid #065f46;padding:8px;width:110px;">หมวดหมู่</th>
+            <th style="border:1px solid #065f46;padding:8px;width:155px;">ผู้ดำเนินการ</th>
+            <th style="border:1px solid #065f46;padding:8px;width:105px;">เบอร์โทร</th>
+            <th style="border:1px solid #065f46;padding:8px;width:115px;">ทะเบียนรถ</th>
+            <th style="border:1px solid #065f46;padding:8px;width:72px;">จำนวนวัน</th>
+            <th style="border:1px solid #065f46;padding:8px;width:95px;">กำหนดคืน</th>
+            <th style="border:1px solid #065f46;padding:8px;width:240px;">หมายเหตุ / ผล AI</th>
+            <th style="border:1px solid #065f46;padding:8px;width:90px;">รูปหลักฐาน</th>
+          </tr>
+          ${bodyRows}
+        </table>
+      </body>
+      </html>`;
+
+    const blob = new Blob(['\uFEFF' + html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-    a.download = `equipment_logs_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.href = URL.createObjectURL(blob);
+    const suffix = logMonth === 'ALL' ? 'all' : logMonth;
+    a.download = `WC_Equipment_Report_${suffix}.xls`;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
   if (!token) {
@@ -1072,7 +1181,7 @@ export default function AdminPage() {
                 {logs.length > 0 && (
                   <button onClick={() => setConfirmClearLogs(true)} className="px-3 py-2 rounded-xl border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50">ล้างประวัติทั้งหมด</button>
                 )}
-                <button onClick={exportCsv} className="px-3 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold">Export CSV (Excel)</button>
+                <button onClick={exportExcel} className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">Export Excel (รายงานสวย)</button>
               </div>
             </div>
             <div className="text-xs font-semibold text-slate-500">
