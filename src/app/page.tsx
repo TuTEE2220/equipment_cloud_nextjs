@@ -121,6 +121,8 @@ export default function DriverHomePage() {
   const parsedBorrowDays = Math.min(30, Math.max(1, parseInt(borrowDays, 10) || 1));
 
   const [returnerName, setReturnerName] = useState('');
+  const [returnSearch, setReturnSearch] = useState('');
+  const [copiedLine, setCopiedLine] = useState(false);
 
   // Photo & AI
   const [photoFile, setPhotoFile] = useState<File | null>(null);
@@ -325,9 +327,9 @@ export default function DriverHomePage() {
       ? aiInspectResult.detectedItems.map((d) => `${d.name} ${d.count}`).join(', ')
       : '';
     if (itemsText) {
-      return `AI พบในรูป: ${itemsText} (${aiInspectResult.condition})`;
+      return `พบในรูป: ${itemsText} (${aiInspectResult.condition})`;
     }
-    return `[AI: ${aiInspectResult.condition}] ${aiInspectResult.summary}`;
+    return `ตรวจรูป (${aiInspectResult.condition}): ${aiInspectResult.summary}`;
   }
 
   function handleSelectPhoto(file: File | undefined, checkMode: 'borrow' | 'return') {
@@ -492,7 +494,40 @@ export default function DriverHomePage() {
   }
 
   const availableItems = allItems.filter((i) => i.status === 'ว่าง');
-  const busyItems = allItems.filter((i) => i.status === 'กำลังใช้งาน');
+  const busyItems = allItems
+    .filter((i) => i.status === 'กำลังใช้งาน')
+    .filter((i) => {
+      if (!returnSearch.trim()) return true;
+      const q = returnSearch.trim().toLowerCase();
+      return `${i.id} ${i.category} ${i.borrower_name || ''} ${i.vehicle_no || ''} ${i.note || ''}`.toLowerCase().includes(q);
+    })
+    .sort((a, b) => {
+      const myVeh = vehicleNo.trim().toLowerCase();
+      const myName = borrowerName.trim().toLowerCase();
+      const aMine = (myVeh && (a.vehicle_no || '').toLowerCase().includes(myVeh)) || (myName && (a.borrower_name || '').toLowerCase().includes(myName)) ? 0 : 1;
+      const bMine = (myVeh && (b.vehicle_no || '').toLowerCase().includes(myVeh)) || (myName && (b.borrower_name || '').toLowerCase().includes(myName)) ? 0 : 1;
+      return aMine - bMine;
+    });
+
+  function copyReceiptForLine() {
+    if (!receipt) return;
+    const itemLabels = [
+      ...(receipt.items || []).map((it: any) => `${it.id} (${it.category})`),
+      ...(receipt.extras || []),
+    ].join(', ');
+    const lines = [
+      receipt.action === 'ยืม' ? 'แจ้งเบิกอุปกรณ์ — WC Phattaraporn' : 'แจ้งคืนอุปกรณ์ — WC Phattaraporn',
+      `ผู้ดำเนินการ: ${receipt.personName}`,
+      `ทะเบียนรถ: ${receipt.vehicleNo}`,
+      `รายการ: ${itemLabels || '-'}`,
+      receipt.dueDate ? `กำหนดคืน: ${formatThaiDate(receipt.dueDate)} (${receipt.borrowDays} วัน)` : '',
+      `เวลา: ${receipt.timestamp}`,
+    ].filter(Boolean);
+    navigator.clipboard?.writeText(lines.join('\n')).then(() => {
+      setCopiedLine(true);
+      setTimeout(() => setCopiedLine(false), 2500);
+    }).catch(() => {});
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-emerald-50/40">
@@ -826,12 +861,12 @@ export default function DriverHomePage() {
               )}
               {aiInspecting && (
                 <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-800 font-semibold animate-pulse">
-                  AI กำลังช่วยดูรายการของในรูป... (กดยืนยันได้เลยไม่ต้องรอ)
+                  กำลังตรวจสอบรายการอุปกรณ์ในรูป...
                 </div>
               )}
               {aiInspectResult && !aiInspecting && (
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1.5">
-                  <div className="font-bold">AI ตรวจพบในรูป:</div>
+                  <div className="font-bold">รายการที่พบในรูป:</div>
                   {aiInspectResult.detectedItems.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {aiInspectResult.detectedItems.map((d, i) => (
@@ -847,11 +882,7 @@ export default function DriverHomePage() {
                   {aiInspectResult.summary && <p className="text-[11px]">{aiInspectResult.summary}</p>}
                 </div>
               )}
-              {aiInspectErr && !aiInspecting && (
-                <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-500">
-                  หมายเหตุ AI: {aiInspectErr} (กดยืนยันได้ตามปกติ)
-                </div>
-              )}
+
             </div>
 
             <button
@@ -872,6 +903,12 @@ export default function DriverHomePage() {
                 <div className="text-xs font-extrabold text-teal-950">1. ติ๊กเลือกรายการที่นำมาคืน</div>
                 <span className="text-[11px] font-semibold text-teal-700">ค้างยืม {busyItems.length} รายการ</span>
               </div>
+              <input
+                value={returnSearch}
+                onChange={(e) => setReturnSearch(e.target.value)}
+                placeholder="ค้นหาชื่อ, ทะเบียนรถ หรือรหัสอุปกรณ์..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-teal-400"
+              />
               {fetchingItems ? (
                 <div className="text-xs text-slate-400 text-center py-4">กำลังโหลดรายการ...</div>
               ) : busyItems.length === 0 ? (
@@ -960,12 +997,12 @@ export default function DriverHomePage() {
               )}
               {aiInspecting && (
                 <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-800 font-semibold animate-pulse">
-                  AI กำลังช่วยดูรายการและสภาพอุปกรณ์ในรูป... (กดยืนยันได้เลยไม่ต้องรอ)
+                  กำลังตรวจสอบสภาพอุปกรณ์ในรูป...
                 </div>
               )}
               {aiInspectResult && !aiInspecting && (
                 <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 space-y-1.5">
-                  <div className="font-bold">AI ตรวจพบในรูป ({aiInspectResult.condition}):</div>
+                  <div className="font-bold">ผลตรวจรูป ({aiInspectResult.condition}):</div>
                   {aiInspectResult.detectedItems.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {aiInspectResult.detectedItems.map((d, i) => (
@@ -981,11 +1018,7 @@ export default function DriverHomePage() {
                   {aiInspectResult.summary && <p className="text-[11px]">{aiInspectResult.summary}</p>}
                 </div>
               )}
-              {aiInspectErr && !aiInspecting && (
-                <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-500">
-                  หมายเหตุ AI: {aiInspectErr} (กดยืนยันได้ตามปกติ)
-                </div>
-              )}
+
             </div>
 
             <button
@@ -1068,7 +1101,7 @@ export default function DriverHomePage() {
 
               {receipt.aiSummary && (
                 <div className="pt-1.5 text-[11px] text-emerald-800">
-                  <strong>AI ตรวจพบในรูป:</strong> {receipt.aiSummary}
+                  <strong>รายละเอียดจากรูป:</strong> {receipt.aiSummary}
                 </div>
               )}
 
@@ -1082,22 +1115,31 @@ export default function DriverHomePage() {
             </div>
 
             <div className="text-center text-[11px] font-semibold text-emerald-800 bg-emerald-50 rounded-xl py-2 px-3">
-              แคปหน้าจอนี้รูปเดียวส่งเข้ากลุ่ม LINE ได้เลยครับ
+              แคปหน้าจอนี้ส่งเข้ากลุ่ม LINE ได้เลย (ระบบซ่อนเบอร์โทรแล้ว)
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={copyReceiptForLine}
+                className="py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs transition"
+              >
+                {copiedLine ? '✓ คัดลอกแล้ว' : 'คัดลอกข้อความส่ง LINE'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                 if (photoPreview) URL.revokeObjectURL(photoPreview);
                 setPhotoPreview('');
                 setReceipt(null);
                 setMode('borrow');
                 setStatusMsg('');
               }}
-              className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs"
-            >
-              เสร็จสิ้น / กลับหน้าหลัก
-            </button>
+                className="py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs"
+              >
+                เสร็จสิ้น / กลับหน้าหลัก
+              </button>
+            </div>
           </div>
         )}
       </main>

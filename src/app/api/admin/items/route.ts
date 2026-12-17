@@ -66,7 +66,10 @@ export async function PATCH(req: Request) {
       ? 'ตรวจรับปกติ พร้อมใช้งาน'
       : String(body.note || '').trim() || 'พบชำรุด ส่งซ่อม';
 
-    const { error: updErr } = await db
+    if (item.status !== 'รอตรวจรับ') {
+      return NextResponse.json({ ok: false, error: 'รายการนี้ถูกตรวจรับไปแล้ว' }, { status: 409 });
+    }
+    const { data: updatedRows, error: updErr } = await db
       .from('items')
       .update({
         status: nextStatus,
@@ -77,8 +80,13 @@ export async function PATCH(req: Request) {
         note: noteText,
         updated_at: new Date().toISOString(),
       })
-      .eq('id', origId);
+      .eq('id', origId)
+      .eq('status', 'รอตรวจรับ')
+      .select('id');
     if (updErr) return NextResponse.json({ ok: false, error: updErr.message }, { status: 400 });
+    if (!updatedRows || updatedRows.length === 0) {
+      return NextResponse.json({ ok: false, error: 'รายการนี้ถูกตรวจรับไปแล้ว' }, { status: 409 });
+    }
 
     const adminName = String(user.user_metadata?.full_name || user.email || 'Admin');
     await db.from('logs').insert({

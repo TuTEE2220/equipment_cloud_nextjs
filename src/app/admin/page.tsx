@@ -84,7 +84,7 @@ export default function AdminPage() {
   const [aiQuestion, setAiQuestion] = useState('');
   const [aiChatLoading, setAiChatLoading] = useState(false);
   const [aiMessages, setAiMessages] = useState<Array<{ role: 'user' | 'ai'; text: string }>>([
-    { role: 'ai', text: 'สวัสดีครับ ผมคือผู้ช่วย AI คลังอุปกรณ์ WC Phattaraporn พิมพ์ถามข้อมูลยืม-คืน ของค้างคืน หรือสรุปอุปกรณ์ส่งซ่อมได้เลยครับ' },
+    { role: 'ai', text: 'พิมพ์ถามข้อมูลคลังได้ทันที เช่น ของค้างคืน สรุปยอดยืมรายเดือน หรือรายการส่งซ่อม' },
   ]);
   const [maintLoading, setMaintLoading] = useState(false);
   const [maintSummary, setMaintSummary] = useState('');
@@ -395,17 +395,23 @@ export default function AdminPage() {
   }
 
   async function handleInspect(id: string, inspectAction: 'pass' | 'repair', note = '') {
-    const res = await fetch('/api/admin/items', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ origId: id, inspectAction, note }),
-    });
-    const json = await res.json();
-    if (!json.ok) { notify(json.error || 'บันทึกการตรวจรับไม่สำเร็จ'); return; }
-    setRepairItem(null);
-    setRepairNote('');
-    loadAdminData();
-    notify(inspectAction === 'pass' ? `ตรวจรับ ${id} ปกติ (พร้อมใช้งาน)` : `แจ้งซ่อม ${id} เรียบร้อย`);
+    if (saving) return;
+    setSaving(true);
+    try {
+      const res = await fetch('/api/admin/items', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ origId: id, inspectAction, note }),
+      });
+      const json = await res.json();
+      if (!json.ok) { notify(json.error || 'บันทึกการตรวจรับไม่สำเร็จ'); return; }
+      setRepairItem(null);
+      setRepairNote('');
+      loadAdminData();
+      notify(inspectAction === 'pass' ? `ตรวจรับ ${id} ปกติ (พร้อมใช้งาน)` : `แจ้งซ่อม ${id} เรียบร้อย`);
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function openPrintA4() {
@@ -677,7 +683,7 @@ export default function AdminPage() {
             <th style="border:1px solid #065f46;padding:8px;width:115px;">ทะเบียนรถ</th>
             <th style="border:1px solid #065f46;padding:8px;width:72px;">จำนวนวัน</th>
             <th style="border:1px solid #065f46;padding:8px;width:95px;">กำหนดคืน</th>
-            <th style="border:1px solid #065f46;padding:8px;width:240px;">หมายเหตุ / ผล AI</th>
+            <th style="border:1px solid #065f46;padding:8px;width:240px;">หมายเหตุ</th>
             <th style="border:1px solid #065f46;padding:8px;width:90px;">รูปหลักฐาน</th>
           </tr>
           ${bodyRows}
@@ -798,7 +804,7 @@ export default function AdminPage() {
         <div className="flex gap-1.5 bg-white p-1.5 rounded-2xl border border-emerald-100 shadow-sm">
           <button onClick={() => setTab('items')} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'items' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>รายการอุปกรณ์ ({items.length})</button>
           <button onClick={() => setTab('logs')} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'logs' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>ประวัติยืม-คืน ({logs.length})</button>
-          <button onClick={() => { setTab('ai'); if (maintRows.length === 0) loadMaintenance(); }} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'ai' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>ผู้ช่วย AI</button>
+          <button onClick={() => { setTab('ai'); if (maintRows.length === 0) loadMaintenance(); }} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'ai' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>วิเคราะห์ & สรุป</button>
           <button onClick={() => setTab('users')} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'users' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>จัดการผู้ใช้ ({usersList.length})</button>
         </div>
 
@@ -1129,6 +1135,26 @@ export default function AdminPage() {
                 กำลังดู: {formatThaiMonth(logMonth)} ({filteredLogs.length} รายการ)
               </div>
             </div>
+
+            {/* Monthly Summary KPI Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+              <div className="p-2.5 rounded-xl bg-teal-50 border border-teal-100">
+                <div className="text-[11px] font-semibold text-teal-700">ยืมในเดือนนี้</div>
+                <div className="text-lg font-extrabold text-teal-800">{filteredLogs.filter((l) => l.action === 'ยืม').length}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-100">
+                <div className="text-[11px] font-semibold text-amber-700">คืนในเดือนนี้</div>
+                <div className="text-lg font-extrabold text-amber-800">{filteredLogs.filter((l) => l.action === 'คืน').length}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-100">
+                <div className="text-[11px] font-semibold text-emerald-700">ตรวจรับปกติ</div>
+                <div className="text-lg font-extrabold text-emerald-800">{filteredLogs.filter((l) => l.action === 'ตรวจรับปกติ').length}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-100">
+                <div className="text-[11px] font-semibold text-rose-700">ชำรุด / ส่งซ่อม</div>
+                <div className="text-lg font-extrabold text-rose-800">{filteredLogs.filter((l) => l.action === 'ตรวจรับชำรุด' || l.action === 'ส่งซ่อม').length}</div>
+              </div>
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 flex-1">
                 <input
@@ -1181,7 +1207,8 @@ export default function AdminPage() {
                 {logs.length > 0 && (
                   <button onClick={() => setConfirmClearLogs(true)} className="px-3 py-2 rounded-xl border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50">ล้างประวัติทั้งหมด</button>
                 )}
-                <button onClick={exportExcel} className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">Export Excel (รายงานสวย)</button>
+                <button type="button" onClick={() => window.print()} className="px-3 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-bold no-print">พิมพ์ / PDF</button>
+                <button onClick={exportExcel} className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm no-print">ส่งออก Excel</button>
               </div>
             </div>
             <div className="text-xs font-semibold text-slate-500">
@@ -1250,8 +1277,8 @@ export default function AdminPage() {
             {/* Feature 2: AI Chat with Data */}
             <div className="lg:col-span-6 bg-white rounded-2xl border border-emerald-100 p-4 space-y-3 shadow-sm">
               <div>
-                <h2 className="font-bold text-emerald-950 text-sm sm:text-base">AI ผู้ช่วยสรุปรายงานคลัง (ถาม-ตอบข้อมูลจริง)</h2>
-                <p className="text-xs text-slate-500">พิมพ์ถามเป็นภาษาไทย ระบบจะดึงข้อมูลล่าสุดจาก Supabase มาวิเคราะห์ให้ทันที</p>
+                <h2 className="font-bold text-emerald-950 text-sm sm:text-base">ถาม-ตอบข้อมูลคลัง</h2>
+                <p className="text-xs text-slate-500">พิมพ์คำถามที่ต้องการตรวจสอบ ระบบจะสรุปจากข้อมูลคลังล่าสุดให้ทันที</p>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {[
@@ -1284,7 +1311,7 @@ export default function AdminPage() {
                   </div>
                 ))}
                 {aiChatLoading && (
-                  <div className="text-xs text-emerald-700 font-semibold animate-pulse">AI กำลังวิเคราะห์ข้อมูลจากฐานข้อมูล...</div>
+                  <div className="text-xs text-emerald-700 font-semibold animate-pulse">กำลังดึงและสรุปข้อมูล...</div>
                 )}
               </div>
               <form
@@ -1311,7 +1338,7 @@ export default function AdminPage() {
             <div className="lg:col-span-6 bg-white rounded-2xl border border-emerald-100 p-4 space-y-3 shadow-sm">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h2 className="font-bold text-emerald-950 text-sm sm:text-base">AI วิเคราะห์รอบดูแลรักษา &amp; แบตเตอรี่</h2>
+                  <h2 className="font-bold text-emerald-950 text-sm sm:text-base">ตรวจเช็กรอบบำรุงรักษา &amp; แบตเตอรี่</h2>
                   <p className="text-xs text-slate-500">จัดลำดับความเสี่ยงจากจำนวนรอบยืม วันใช้งานสะสม และประวัติส่งซ่อม</p>
                 </div>
                 <button
@@ -1326,7 +1353,7 @@ export default function AdminPage() {
 
               {maintSummary && (
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 whitespace-pre-wrap">
-                  <div className="font-bold text-emerald-800 mb-1">คำแนะนำจาก AI:</div>
+                  <div className="font-bold text-emerald-800 mb-1">สรุปคำแนะนำ:</div>
                   {maintSummary}
                 </div>
               )}
