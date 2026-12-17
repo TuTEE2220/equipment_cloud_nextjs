@@ -47,6 +47,32 @@ async function compressAdminImage(file: File, maxDim = 1280, quality = 0.8): Pro
   });
 }
 
+function getCurrentBangkokMonth(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }).slice(0, 7);
+}
+
+function getLogMonthKey(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }).slice(0, 7);
+}
+
+function shiftMonth(ym: string, delta: number): string {
+  const baseYm = ym === 'ALL' || !ym ? getCurrentBangkokMonth() : ym;
+  const [y, m] = baseYm.split('-').map(Number);
+  const d = new Date(y, (m - 1) + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function formatThaiMonth(ym: string): string {
+  if (ym === 'ALL' || !ym) return 'ทุกเดือน';
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m) return ym;
+  const d = new Date(y, m - 1, 1);
+  return d.toLocaleDateString('th-TH', { month: 'long', year: 'numeric' });
+}
+
 export default function AdminPage() {
   const [token, setToken] = useState('');
   const [email, setEmail] = useState('');
@@ -84,6 +110,7 @@ export default function AdminPage() {
   const [logSearch, setLogSearch] = useState('');
   const [logCategory, setLogCategory] = useState('ทั้งหมด');
   const [logAction, setLogAction] = useState('ทั้งหมด');
+  const [logMonth, setLogMonth] = useState<string>(() => getCurrentBangkokMonth());
   const [selectedLogIds, setSelectedLogIds] = useState<Record<number, boolean>>({});
   const [confirmDeleteSelectedLogs, setConfirmDeleteSelectedLogs] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
@@ -519,6 +546,7 @@ export default function AdminPage() {
 
   const logCategories = Array.from(new Set([...CATEGORIES, ...logs.map((l) => l.category).filter(Boolean)]));
   const filteredLogs = logs.filter((l) => {
+    if (logMonth !== 'ALL' && getLogMonthKey(l.created_at) !== logMonth) return false;
     if (logCategory !== 'ทั้งหมด' && l.category !== logCategory) return false;
     if (logAction !== 'ทั้งหมด' && l.action !== logAction) return false;
     if (logSearch.trim()) {
@@ -942,6 +970,56 @@ export default function AdminPage() {
 
         {tab === 'logs' && (
           <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-3">
+            {/* Month Filter Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-emerald-100">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setLogMonth((m) => shiftMonth(m, -1))}
+                  className="px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold transition"
+                >
+                  ‹ เดือนก่อน
+                </button>
+                <input
+                  type="month"
+                  value={logMonth === 'ALL' ? '' : logMonth}
+                  onChange={(e) => setLogMonth(e.target.value || getCurrentBangkokMonth())}
+                  className="px-3 py-1.5 rounded-xl border border-emerald-300 bg-white text-xs sm:text-sm font-bold text-emerald-950"
+                />
+                <button
+                  type="button"
+                  onClick={() => setLogMonth((m) => shiftMonth(m, 1))}
+                  className="px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold transition"
+                >
+                  เดือนถัดไป ›
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLogMonth(getCurrentBangkokMonth())}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition ${
+                    logMonth === getCurrentBangkokMonth()
+                      ? 'bg-emerald-600 text-white'
+                      : 'border border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  เดือนนี้
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLogMonth('ALL')}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition ${
+                    logMonth === 'ALL'
+                      ? 'bg-slate-800 text-white'
+                      : 'border border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  ดูทุกเดือน
+                </button>
+              </div>
+              <div className="text-xs font-bold text-emerald-800">
+                กำลังดู: {formatThaiMonth(logMonth)} ({filteredLogs.length} รายการ)
+              </div>
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 flex-1">
                 <input
@@ -998,7 +1076,7 @@ export default function AdminPage() {
               </div>
             </div>
             <div className="text-xs font-semibold text-slate-500">
-              แสดง {filteredLogs.length} จากทั้งหมด {logs.length} รายการ
+              แสดง {filteredLogs.length} รายการ ({formatThaiMonth(logMonth)}) • ประวัติทั้งหมดในระบบ {logs.length} รายการ
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">

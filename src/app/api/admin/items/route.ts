@@ -8,7 +8,7 @@ export async function GET(req: Request) {
   const db = supabaseAdmin();
   const [{ data: items, error: itemsErr }, { data: logs, error: logsErr }, { data: settings }] = await Promise.all([
     db.from('items').select('*').order('id'),
-    db.from('logs').select('*').order('created_at', { ascending: false }).limit(500),
+    db.from('logs').select('*').order('created_at', { ascending: false }).limit(2000),
     db.from('app_settings').select('*').eq('key', 'alert_emails').maybeSingle(),
   ]);
 
