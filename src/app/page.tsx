@@ -536,7 +536,7 @@ export default function DriverHomePage() {
           <div className="flex items-center gap-2.5 min-w-0">
             <img src="/logo.jpg" alt="WC Phattaraporn" className="h-9 w-auto object-contain rounded shrink-0" />
             <div className="min-w-0">
-              <div className="font-extrabold text-emerald-950 text-sm sm:text-base truncate">เบิก-คืนอุปกรณ์คลัง</div>
+              <div className="font-extrabold text-emerald-950 text-sm sm:text-base truncate">เบิก-คืนอุปกรณ์</div>
               <div className="text-[11px] text-slate-500 truncate">ติ๊กเลือกรายการ → แนบรูป → กดส่ง</div>
             </div>
           </div>
@@ -619,13 +619,13 @@ export default function DriverHomePage() {
           <form onSubmit={handleBorrowSubmit} className="space-y-4">
             <div className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-2.5 shadow-sm">
               <div className="flex items-center justify-between">
-                <div className="text-xs font-extrabold text-emerald-950">1. ติ๊กเลือก Data Logger (เท็ม) ที่ว่าง</div>
+                <div className="text-xs font-extrabold text-emerald-950">1. ติ๊กเลือก เท็ม ที่ว่าง</div>
                 <span className="text-[11px] font-semibold text-emerald-700">ว่าง {availableItems.length} ตัว</span>
               </div>
               {fetchingItems ? (
                 <div className="text-xs text-slate-400 text-center py-4">กำลังโหลดรายการอุปกรณ์...</div>
               ) : availableItems.length === 0 ? (
-                <div className="text-xs text-slate-400 text-center py-4 bg-slate-50 rounded-xl">ไม่มี Data Logger ว่างในขณะนี้</div>
+                <div className="text-xs text-slate-400 text-center py-4 bg-slate-50 rounded-xl">ไม่มี เท็ม ว่างในขณะนี้</div>
               ) : (
                 <div className="grid grid-cols-1 gap-2 max-h-64 overflow-y-auto pr-0.5">
                   {availableItems.map((it) => {
@@ -720,7 +720,7 @@ export default function DriverHomePage() {
               <div className="text-xs font-extrabold text-emerald-950">3. ข้อมูล พขร. (จำค่าเก่าให้ แต่แก้ไขได้ทันที)</div>
               <div className="space-y-2.5">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">ชื่อ-นามสกุล พขร. *</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">ชื่อ-นามสกุล</label>
                   <input
                     required
                     value={borrowerName}
@@ -828,7 +828,7 @@ export default function DriverHomePage() {
             </div>
 
             <div className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-2.5 shadow-sm">
-              <div className="text-xs font-extrabold text-emerald-950">4. แนบรูปถ่ายรวมอุปกรณ์ทั้งหมด *</div>
+              <div className="text-xs font-extrabold text-emerald-950"> แนบรูปถ่ายรวมอุปกรณ์ทั้งหมด *</div>
               <div className="grid grid-cols-2 gap-2">
                 <label className="cursor-pointer py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold text-center shadow-sm transition">
                   ถ่ายรูปใหม่
