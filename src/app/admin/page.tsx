@@ -73,6 +73,31 @@ function formatThaiMonth(ym: string): string {
   return d.toLocaleDateString('th-TH', { month: 'long', year: 'numeric' });
 }
 
+function getCurrentBangkokDate(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
+}
+
+function getLogDateKey(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
+}
+
+function shiftDate(ymd: string, deltaDays: number): string {
+  const base = ymd || getCurrentBangkokDate();
+  const [y, m, day] = base.split('-').map(Number);
+  const d = new Date(y, (m || 1) - 1, (day || 1) + deltaDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function formatThaiShortDate(ymd: string): string {
+  if (!ymd) return '-';
+  const d = new Date(`${ymd}T00:00:00`);
+  if (isNaN(d.getTime())) return ymd;
+  return d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 export default function AdminPage() {
   const [token, setToken] = useState('');
   const [email, setEmail] = useState('');
@@ -111,6 +136,10 @@ export default function AdminPage() {
   const [logSearch, setLogSearch] = useState('');
   const [logCategory, setLogCategory] = useState('ทั้งหมด');
   const [logAction, setLogAction] = useState('ทั้งหมด');
+  const [logFilterMode, setLogFilterMode] = useState<'day' | 'range' | 'month' | 'all'>('month');
+  const [logDate, setLogDate] = useState<string>(() => getCurrentBangkokDate());
+  const [logDateFrom, setLogDateFrom] = useState<string>(() => shiftDate(getCurrentBangkokDate(), -6));
+  const [logDateTo, setLogDateTo] = useState<string>(() => getCurrentBangkokDate());
   const [logMonth, setLogMonth] = useState<string>(() => getCurrentBangkokMonth());
   const [selectedLogIds, setSelectedLogIds] = useState<Record<number, boolean>>({});
   const [confirmDeleteSelectedLogs, setConfirmDeleteSelectedLogs] = useState(false);
@@ -552,8 +581,37 @@ export default function AdminPage() {
   }
 
   const logCategories = Array.from(new Set([...CATEGORIES, ...logs.map((l) => l.category).filter(Boolean)]));
+
+  function getActivePeriodLabel(): string {
+    if (logFilterMode === 'day') return `วันที่ ${formatThaiShortDate(logDate)}`;
+    if (logFilterMode === 'range') {
+      if (logDateFrom && logDateTo) return `${formatThaiShortDate(logDateFrom)} – ${formatThaiShortDate(logDateTo)}`;
+      if (logDateFrom) return `ตั้งแต่ ${formatThaiShortDate(logDateFrom)}`;
+      if (logDateTo) return `ถึง ${formatThaiShortDate(logDateTo)}`;
+      return 'ช่วงวันที่';
+    }
+    if (logFilterMode === 'month') return formatThaiMonth(logMonth);
+    return 'ทั้งหมด';
+  }
+
+  function getActivePeriodSuffix(): string {
+    if (logFilterMode === 'day') return logDate || 'day';
+    if (logFilterMode === 'range') return `${logDateFrom || 'start'}_to_${logDateTo || 'end'}`;
+    if (logFilterMode === 'month') return logMonth === 'ALL' ? 'all' : logMonth;
+    return 'all';
+  }
+
   const filteredLogs = logs.filter((l) => {
-    if (logMonth !== 'ALL' && getLogMonthKey(l.created_at) !== logMonth) return false;
+    if (logFilterMode === 'day') {
+      if (logDate && getLogDateKey(l.created_at) !== logDate) return false;
+    } else if (logFilterMode === 'range') {
+      const dk = getLogDateKey(l.created_at);
+      if (!dk) return false;
+      if (logDateFrom && dk < logDateFrom) return false;
+      if (logDateTo && dk > logDateTo) return false;
+    } else if (logFilterMode === 'month') {
+      if (logMonth !== 'ALL' && getLogMonthKey(l.created_at) !== logMonth) return false;
+    }
     if (logCategory !== 'ทั้งหมด' && l.category !== logCategory) return false;
     if (logAction !== 'ทั้งหมด' && l.action !== logAction) return false;
     if (logSearch.trim()) {
@@ -613,7 +671,7 @@ export default function AdminPage() {
   }
 
   function exportExcel() {
-    const monthTitle = formatThaiMonth(logMonth);
+    const monthTitle = getActivePeriodLabel();
     const printedAt = formatThaiDateTime(new Date().toISOString());
     const countBorrow = filteredLogs.filter((l) => l.action === 'ยืม').length;
     const countReturn = filteredLogs.filter((l) => l.action === 'คืน').length;
@@ -695,7 +753,7 @@ export default function AdminPage() {
     const blob = new Blob(['\uFEFF' + html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    const suffix = logMonth === 'ALL' ? 'all' : logMonth;
+    const suffix = getActivePeriodSuffix();
     a.download = `WC_Equipment_Report_${suffix}.xls`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -703,17 +761,34 @@ export default function AdminPage() {
 
   if (!token) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-emerald-50 to-green-100">
-        <form onSubmit={handleLogin} className="w-full max-w-sm bg-white rounded-2xl border border-emerald-200 p-6 shadow-xl space-y-4">
-          <div className="flex flex-col items-center gap-2 pb-1">
-            <img src="/logo.jpg" alt="WC Phattaraporn" className="h-12 w-auto object-contain" />
-            <h1 className="text-lg font-bold text-emerald-900">เข้าสู่ระบบเจ้าหน้าที่</h1>
+      <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-[#053b2c] via-[#065f46] to-[#0f766e]">
+        <form onSubmit={handleLogin} className="w-full max-w-sm bg-white rounded-3xl shadow-2xl overflow-hidden border border-white/20">
+          <div className="bg-gradient-to-r from-[#053b2c] to-[#047857] px-6 py-6 text-center space-y-2.5">
+            <div className="inline-flex bg-white px-3.5 py-2 rounded-2xl shadow-md">
+              <img src="/logo.jpg" alt="WC Phattaraporn" className="h-10 w-auto object-contain" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold text-white tracking-tight">ศูนย์จัดการอุปกรณ์คลัง</h1>
+              <p className="text-xs text-emerald-100/80">WC Phattaraporn • สำหรับเจ้าหน้าที่</p>
+            </div>
           </div>
-          {authErr && <div className="text-xs text-red-600 bg-red-50 p-2.5 rounded-lg">{authErr}</div>}
-          <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="อีเมลเจ้าหน้าที่" className="w-full px-3 py-2.5 rounded-xl border text-sm" />
-          <input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="รหัสผ่าน" className="w-full px-3 py-2.5 rounded-xl border text-sm" />
-          <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-500 text-white font-bold text-sm">เข้าสู่ระบบ</button>
-          <Link href="/" className="block text-center text-xs text-slate-500 hover:underline">กลับหน้าสแกน พขร.</Link>
+          <div className="p-6 space-y-3.5">
+            {authErr && <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 p-3 rounded-xl font-medium">{authErr}</div>}
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-600">อีเมลเจ้าหน้าที่</label>
+              <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@wc.co.th" className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm transition" />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-600">รหัสผ่าน</label>
+              <input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm transition" />
+            </div>
+            <button type="submit" className="w-full py-3 rounded-xl bg-gradient-to-r from-[#065f46] to-[#059669] hover:from-[#053b2c] hover:to-[#047857] text-white font-bold text-sm shadow-md shadow-emerald-900/20 transition">
+              เข้าสู่ระบบ
+            </button>
+            <Link href="/" className="block text-center text-xs font-semibold text-slate-500 hover:text-emerald-700 pt-1 transition">
+              ← กลับหน้าเบิก-คืน พขร.
+            </Link>
+          </div>
         </form>
       </div>
     );
@@ -731,86 +806,132 @@ export default function AdminPage() {
   });
 
   return (
-    <div className="min-h-screen bg-emerald-50/40">
-      {toastMsg && <div className="fixed top-4 right-4 z-50 bg-emerald-600 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg no-print">{toastMsg}</div>}
+    <div className="min-h-screen app-surface">
+      {toastMsg && (
+        <div className="fixed top-4 right-4 z-50 bg-[#053b2c] text-white text-xs font-semibold px-4 py-3 rounded-2xl shadow-xl border border-emerald-400/30 no-print">
+          {toastMsg}
+        </div>
+      )}
 
       {liveAlert && (
-        <div className="fixed bottom-4 right-4 z-50 max-w-sm bg-white border-2 border-emerald-500 rounded-2xl p-4 shadow-2xl flex items-start gap-3 no-print animate-bounce">
-          <span className={`w-3 h-3 rounded-full mt-1 shrink-0 ${liveAlert.action === 'คืน' ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+        <div className="fixed bottom-5 right-5 z-50 max-w-sm bg-white border border-emerald-300 rounded-2xl p-4 shadow-2xl flex items-start gap-3 no-print">
+          <span className={`w-2.5 h-2.5 rounded-full mt-1.5 shrink-0 ${liveAlert.action === 'คืน' ? 'bg-amber-500' : 'bg-emerald-500'} animate-ping`} />
           <div className="flex-1 min-w-0">
-            <div className="text-xs font-extrabold text-emerald-950">{liveAlert.title}</div>
+            <div className="text-xs font-bold text-slate-900">{liveAlert.title}</div>
             <div className="text-[11px] text-slate-600 truncate mt-0.5">{liveAlert.detail}</div>
           </div>
           <button type="button" onClick={() => setLiveAlert(null)} className="text-xs text-slate-400 hover:text-slate-700 font-bold">✕</button>
         </div>
       )}
 
-      <header className="bg-white/95 backdrop-blur border-b border-emerald-200 sticky top-0 z-30 shadow-sm no-print">
+      <header className="bg-gradient-to-r from-[#053b2c] via-[#065f46] to-[#047857] text-white sticky top-0 z-30 shadow-lg shadow-emerald-950/15 no-print">
         <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
-            <img src="/logo.jpg" alt="WC Phattaraporn" className="h-9 sm:h-10 w-auto object-contain rounded shrink-0" />
+            <div className="bg-white px-2 py-1 rounded-xl shadow-sm shrink-0">
+              <img src="/logo.jpg" alt="WC Phattaraporn" className="h-8 w-auto object-contain" />
+            </div>
             <div className="min-w-0">
-              <div className="font-bold text-emerald-950 text-sm sm:text-base truncate">ศูนย์จัดการอุปกรณ์ (Cloud)</div>
-              <div className="text-[11px] text-emerald-700 hidden sm:block">ระบบติดตามอุปกรณ์คลังสินค้า • WC Phattaraporn</div>
+              <div className="font-bold text-white text-sm sm:text-base tracking-tight truncate">ศูนย์จัดการอุปกรณ์คลังสินค้า</div>
+              <div className="text-[11px] text-emerald-100/80 hidden sm:block">WC Phattaraporn • ระบบติดตามและตรวจสอบสถานะ</div>
             </div>
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end">
             <button
               type="button"
               onClick={() => setSoundEnabled((s) => !s)}
-              className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition ${soundEnabled ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-white text-slate-500'}`}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition backdrop-blur ${soundEnabled ? 'bg-emerald-400/20 text-emerald-50 border border-emerald-300/30 hover:bg-emerald-400/30' : 'bg-white/10 text-emerald-100/70 border border-white/15 hover:bg-white/15'}`}
               title="เปิด/ปิดเสียงแจ้งเตือนอัปเดตเรียลไทม์"
             >
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>เรียลไทม์ {soundEnabled ? '• เสียงเปิด' : '• ปิดเสียง'}</span>
+              <span className={`w-2 h-2 rounded-full ${soundEnabled ? 'bg-emerald-300 animate-pulse' : 'bg-slate-400'}`} />
+              <span className="hidden md:inline">เรียลไทม์ {soundEnabled ? '• เปิดเสียง' : '• ปิดเสียง'}</span>
+              <span className="md:hidden">{soundEnabled ? 'เสียงเปิด' : 'ปิดเสียง'}</span>
             </button>
-            <button onClick={() => setShowAlerts(true)} className="px-3 py-1.5 rounded-xl border border-emerald-200 text-xs font-semibold bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 transition">แจ้งเตือนเมล</button>
-            <button onClick={() => loadAdminData()} className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white hover:bg-slate-50 transition">รีเฟรช</button>
-            <Link href="/" className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition">หน้าสแกน</Link>
-            <button onClick={handleLogout} className="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 transition">ออก</button>
+            <button onClick={() => setShowAlerts(true)} className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white transition">แจ้งเตือนเมล</button>
+            <button onClick={() => loadAdminData()} className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white transition">รีเฟรช</button>
+            <Link href="/" className="px-3 py-1.5 rounded-xl bg-white text-[#065f46] hover:bg-emerald-50 text-xs font-bold shadow-sm transition">หน้า พขร.</Link>
+            <button onClick={handleLogout} className="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-rose-200 hover:bg-rose-500/20 hover:text-white transition">ออก</button>
           </div>
         </div>
       </header>
 
       <main className="max-w-6xl mx-auto px-4 py-6 space-y-5 no-print">
+        {/* Executive KPI Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-          <button type="button" onClick={() => { setTab('items'); setItemStatusFilter('ทั้งหมด'); }} className="text-left bg-white p-4 rounded-2xl border border-emerald-100 shadow-sm hover:shadow transition border-l-4 border-l-emerald-500">
-            <div className="text-xs font-semibold text-slate-500">ทั้งหมด</div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-emerald-950 mt-1">{items.length}</div>
-          </button>
-          <button type="button" onClick={() => { setTab('items'); setItemStatusFilter('ว่าง'); }} className="text-left bg-white p-4 rounded-2xl border border-emerald-100 shadow-sm hover:shadow transition border-l-4 border-l-green-500">
-            <div className="text-xs font-semibold text-slate-500">ว่าง</div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-emerald-600 mt-1">{items.filter((i) => i.status === 'ว่าง').length}</div>
-          </button>
-          <button type="button" onClick={() => { setTab('items'); setItemStatusFilter('กำลังใช้งาน'); }} className="text-left bg-white p-4 rounded-2xl border border-emerald-100 shadow-sm hover:shadow transition border-l-4 border-l-teal-500">
-            <div className="text-xs font-semibold text-slate-500">กำลังใช้งาน</div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-teal-700 mt-1">{items.filter((i) => i.status === 'กำลังใช้งาน').length}</div>
-          </button>
-          <button type="button" onClick={() => { setTab('items'); setItemStatusFilter('รอตรวจรับ'); }} className="text-left bg-white p-4 rounded-2xl border border-amber-200 shadow-sm hover:shadow transition border-l-4 border-l-amber-500">
-            <div className="text-xs font-semibold text-amber-700 flex items-center gap-1.5">
-              {items.filter((i) => i.status === 'รอตรวจรับ').length > 0 && <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />}
-              รอตรวจรับ
+          <button
+            type="button"
+            onClick={() => { setTab('items'); setItemStatusFilter('ทั้งหมด'); }}
+            className={`group text-left card-elevated p-4 rounded-2xl transition hover:-translate-y-0.5 ${tab === 'items' && itemStatusFilter === 'ทั้งหมด' ? 'ring-2 ring-emerald-600' : ''}`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-500">อุปกรณ์ทั้งหมด</span>
+              <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-amber-600 mt-1">{items.filter((i) => i.status === 'รอตรวจรับ').length}</div>
+            <div className="text-2xl sm:text-3xl font-bold text-slate-900 mt-2 tabular-nums">{items.length}</div>
           </button>
-          <button type="button" onClick={() => { setTab('items'); setItemStatusFilter('เกินกำหนด'); }} className="col-span-2 sm:col-span-1 text-left bg-white p-4 rounded-2xl border border-red-100 shadow-sm hover:shadow transition border-l-4 border-l-red-500">
-            <div className="text-xs font-semibold text-red-600 flex items-center gap-1.5">
-              {overdueItems.length > 0 && <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />}
-              เกินกำหนดคืน
+          <button
+            type="button"
+            onClick={() => { setTab('items'); setItemStatusFilter('ว่าง'); }}
+            className={`group text-left card-elevated p-4 rounded-2xl transition hover:-translate-y-0.5 ${tab === 'items' && itemStatusFilter === 'ว่าง' ? 'ring-2 ring-emerald-500' : ''}`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-emerald-700">พร้อมใช้งาน</span>
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-red-600 mt-1">{overdueItems.length}</div>
+            <div className="text-2xl sm:text-3xl font-bold text-emerald-600 mt-2 tabular-nums">{items.filter((i) => i.status === 'ว่าง').length}</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setTab('items'); setItemStatusFilter('กำลังใช้งาน'); }}
+            className={`group text-left card-elevated p-4 rounded-2xl transition hover:-translate-y-0.5 ${tab === 'items' && itemStatusFilter === 'กำลังใช้งาน' ? 'ring-2 ring-teal-500' : ''}`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-teal-700">กำลังใช้งาน</span>
+              <span className="w-2.5 h-2.5 rounded-full bg-teal-500" />
+            </div>
+            <div className="text-2xl sm:text-3xl font-bold text-teal-700 mt-2 tabular-nums">{items.filter((i) => i.status === 'กำลังใช้งาน').length}</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setTab('items'); setItemStatusFilter('รอตรวจรับ'); }}
+            className={`group text-left card-elevated p-4 rounded-2xl transition hover:-translate-y-0.5 ${tab === 'items' && itemStatusFilter === 'รอตรวจรับ' ? 'ring-2 ring-amber-500' : ''}`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-amber-700">รอตรวจรับ</span>
+              <span className={`w-2.5 h-2.5 rounded-full bg-amber-500 ${items.filter((i) => i.status === 'รอตรวจรับ').length > 0 ? 'animate-pulse' : ''}`} />
+            </div>
+            <div className="text-2xl sm:text-3xl font-bold text-amber-600 mt-2 tabular-nums">{items.filter((i) => i.status === 'รอตรวจรับ').length}</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setTab('items'); setItemStatusFilter('เกินกำหนด'); }}
+            className={`col-span-2 sm:col-span-1 group text-left card-elevated p-4 rounded-2xl transition hover:-translate-y-0.5 ${tab === 'items' && itemStatusFilter === 'เกินกำหนด' ? 'ring-2 ring-rose-500' : ''}`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-rose-600">เกินกำหนดคืน</span>
+              <span className={`w-2.5 h-2.5 rounded-full bg-rose-500 ${overdueItems.length > 0 ? 'animate-pulse' : ''}`} />
+            </div>
+            <div className="text-2xl sm:text-3xl font-bold text-rose-600 mt-2 tabular-nums">{overdueItems.length}</div>
           </button>
         </div>
 
-        <div className="flex gap-1.5 bg-white p-1.5 rounded-2xl border border-emerald-100 shadow-sm">
-          <button onClick={() => setTab('items')} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'items' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>รายการอุปกรณ์ ({items.length})</button>
-          <button onClick={() => setTab('logs')} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'logs' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>ประวัติยืม-คืน ({logs.length})</button>
-          <button onClick={() => { setTab('ai'); if (maintRows.length === 0) loadMaintenance(); }} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'ai' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>วิเคราะห์ & สรุป</button>
-          <button onClick={() => setTab('users')} className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'users' ? 'bg-emerald-500 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'}`}>จัดการผู้ใช้ ({usersList.length})</button>
+        {/* Segmented Main Navigation */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 card-elevated p-1.5 rounded-2xl">
+          <button onClick={() => setTab('items')} className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'items' ? 'bg-[#065f46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}>
+            รายการอุปกรณ์ <span className={`ml-1 text-[11px] px-1.5 py-0.5 rounded-full ${tab === 'items' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>{items.length}</span>
+          </button>
+          <button onClick={() => setTab('logs')} className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'logs' ? 'bg-[#065f46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}>
+            ประวัติยืม-คืน <span className={`ml-1 text-[11px] px-1.5 py-0.5 rounded-full ${tab === 'logs' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>{logs.length}</span>
+          </button>
+          <button onClick={() => { setTab('ai'); if (maintRows.length === 0) loadMaintenance(); }} className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'ai' ? 'bg-[#065f46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}>
+            วิเคราะห์ &amp; สรุป
+          </button>
+          <button onClick={() => setTab('users')} className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${tab === 'users' ? 'bg-[#065f46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}>
+            จัดการผู้ใช้ <span className={`ml-1 text-[11px] px-1.5 py-0.5 rounded-full ${tab === 'users' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>{usersList.length}</span>
+          </button>
         </div>
 
         {tab === 'items' && (
-          <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-4">
+          <div className="card-elevated rounded-2xl p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap justify-between items-center gap-2.5">
               <div className="flex flex-wrap items-center gap-2 flex-1">
                 <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหารหัส, ผู้ยืม, ทะเบียน..." className="px-3.5 py-2 rounded-xl border border-slate-200 text-sm w-full sm:w-56 focus:outline-none focus:ring-2 focus:ring-emerald-400" />
@@ -1060,7 +1181,7 @@ export default function AdminPage() {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
-                  <thead><tr className="bg-emerald-50 text-emerald-900 text-xs"><th className="p-3">อุปกรณ์</th><th className="p-3">สถานะ</th><th className="p-3">ผู้ยืม / เบอร์โทร / ทะเบียน</th><th className="p-3">กำหนดคืน</th><th className="p-3">จัดการ</th></tr></thead>
+                  <thead><tr className="bg-slate-50 text-slate-600 text-xs border-b border-slate-200"><th className="p-3">อุปกรณ์</th><th className="p-3">สถานะ</th><th className="p-3">ผู้ยืม / เบอร์โทร / ทะเบียน</th><th className="p-3">กำหนดคืน</th><th className="p-3">จัดการ</th></tr></thead>
                   <tbody className="divide-y">
                     {filteredItems.map((i) => {
                       const late = i.status === 'กำลังใช้งาน' && i.due_date && i.due_date < today;
@@ -1085,75 +1206,185 @@ export default function AdminPage() {
         )}
 
         {tab === 'logs' && (
-          <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-3">
-            {/* Month Filter Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-emerald-100">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setLogMonth((m) => shiftMonth(m, -1))}
-                  className="px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold transition"
-                >
-                  ‹ เดือนก่อน
-                </button>
-                <input
-                  type="month"
-                  value={logMonth === 'ALL' ? '' : logMonth}
-                  onChange={(e) => setLogMonth(e.target.value || getCurrentBangkokMonth())}
-                  className="px-3 py-1.5 rounded-xl border border-emerald-300 bg-white text-xs sm:text-sm font-bold text-emerald-950"
-                />
-                <button
-                  type="button"
-                  onClick={() => setLogMonth((m) => shiftMonth(m, 1))}
-                  className="px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold transition"
-                >
-                  เดือนถัดไป ›
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLogMonth(getCurrentBangkokMonth())}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition ${
-                    logMonth === getCurrentBangkokMonth()
-                      ? 'bg-emerald-600 text-white'
-                      : 'border border-slate-200 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  เดือนนี้
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLogMonth('ALL')}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition ${
-                    logMonth === 'ALL'
-                      ? 'bg-slate-800 text-white'
-                      : 'border border-slate-200 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  ดูทุกเดือน
-                </button>
+          <div className="card-elevated rounded-2xl p-4 sm:p-5 space-y-4">
+            {/* Multi-Mode Date / Range / Month Filter Bar */}
+            <div className="rounded-2xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex bg-white p-1 rounded-xl border border-slate-200 shadow-sm">
+                  {(
+                    [
+                      ['day', 'รายวัน'],
+                      ['range', 'ช่วงวันที่'],
+                      ['month', 'รายเดือน'],
+                      ['all', 'ทั้งหมด'],
+                    ] as const
+                  ).map(([mKey, label]) => (
+                    <button
+                      key={mKey}
+                      type="button"
+                      onClick={() => setLogFilterMode(mKey)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                        logFilterMode === mKey
+                          ? 'bg-[#065f46] text-white shadow-sm'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900">
+                  <span>กำลังดู: {getActivePeriodLabel()}</span>
+                  <span className="text-emerald-600">({filteredLogs.length} รายการ)</span>
+                </div>
               </div>
-              <div className="text-xs font-bold text-emerald-800">
-                กำลังดู: {formatThaiMonth(logMonth)} ({filteredLogs.length} รายการ)
-              </div>
+
+              {logFilterMode === 'day' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLogDate((d) => shiftDate(d, -1))}
+                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition"
+                  >
+                    ‹ วันก่อน
+                  </button>
+                  <input
+                    type="date"
+                    value={logDate}
+                    onChange={(e) => setLogDate(e.target.value || getCurrentBangkokDate())}
+                    className="px-3 py-1.5 rounded-xl border border-emerald-300 bg-white text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setLogDate((d) => shiftDate(d, 1))}
+                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition"
+                  >
+                    วันถัดไป ›
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogDate(getCurrentBangkokDate())}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                      logDate === getCurrentBangkokDate()
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    วันนี้
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogDate(shiftDate(getCurrentBangkokDate(), -1))}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                      logDate === shiftDate(getCurrentBangkokDate(), -1)
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    เมื่อวาน
+                  </button>
+                </div>
+              )}
+
+              {logFilterMode === 'range' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-semibold text-slate-500">ตั้งแต่</span>
+                    <input
+                      type="date"
+                      value={logDateFrom}
+                      onChange={(e) => setLogDateFrom(e.target.value)}
+                      className="px-3 py-1.5 rounded-xl border border-emerald-300 bg-white text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-semibold text-slate-500">ถึง</span>
+                    <input
+                      type="date"
+                      value={logDateTo}
+                      onChange={(e) => setLogDateTo(e.target.value)}
+                      className="px-3 py-1.5 rounded-xl border border-emerald-300 bg-white text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const t = getCurrentBangkokDate();
+                      setLogDateFrom(shiftDate(t, -6));
+                      setLogDateTo(t);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-emerald-50 hover:border-emerald-300 text-xs font-bold text-slate-700 transition"
+                  >
+                    7 วันล่าสุด
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const t = getCurrentBangkokDate();
+                      setLogDateFrom(shiftDate(t, -29));
+                      setLogDateTo(t);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-emerald-50 hover:border-emerald-300 text-xs font-bold text-slate-700 transition"
+                  >
+                    30 วันล่าสุด
+                  </button>
+                </div>
+              )}
+
+              {logFilterMode === 'month' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLogMonth((m) => shiftMonth(m, -1))}
+                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition"
+                  >
+                    ‹ เดือนก่อน
+                  </button>
+                  <input
+                    type="month"
+                    value={logMonth === 'ALL' ? '' : logMonth}
+                    onChange={(e) => setLogMonth(e.target.value || getCurrentBangkokMonth())}
+                    className="px-3 py-1.5 rounded-xl border border-emerald-300 bg-white text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setLogMonth((m) => shiftMonth(m, 1))}
+                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition"
+                  >
+                    เดือนถัดไป ›
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogMonth(getCurrentBangkokMonth())}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                      logMonth === getCurrentBangkokMonth()
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    เดือนนี้
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Monthly Summary KPI Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-              <div className="p-2.5 rounded-xl bg-teal-50 border border-teal-100">
-                <div className="text-[11px] font-semibold text-teal-700">ยืมในเดือนนี้</div>
-                <div className="text-lg font-extrabold text-teal-800">{filteredLogs.filter((l) => l.action === 'ยืม').length}</div>
+            {/* Period Summary KPI Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="p-3 rounded-2xl bg-teal-50/70 border border-teal-100 flex items-center justify-between">
+                <div className="text-xs font-semibold text-teal-800">ยืม</div>
+                <div className="text-xl font-bold text-teal-900 tabular-nums">{filteredLogs.filter((l) => l.action === 'ยืม').length}</div>
               </div>
-              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-100">
-                <div className="text-[11px] font-semibold text-amber-700">คืนในเดือนนี้</div>
-                <div className="text-lg font-extrabold text-amber-800">{filteredLogs.filter((l) => l.action === 'คืน').length}</div>
+              <div className="p-3 rounded-2xl bg-amber-50/70 border border-amber-100 flex items-center justify-between">
+                <div className="text-xs font-semibold text-amber-800">คืน</div>
+                <div className="text-xl font-bold text-amber-900 tabular-nums">{filteredLogs.filter((l) => l.action === 'คืน').length}</div>
               </div>
-              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-100">
-                <div className="text-[11px] font-semibold text-emerald-700">ตรวจรับปกติ</div>
-                <div className="text-lg font-extrabold text-emerald-800">{filteredLogs.filter((l) => l.action === 'ตรวจรับปกติ').length}</div>
+              <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-100 flex items-center justify-between">
+                <div className="text-xs font-semibold text-emerald-800">ตรวจรับปกติ</div>
+                <div className="text-xl font-bold text-emerald-900 tabular-nums">{filteredLogs.filter((l) => l.action === 'ตรวจรับปกติ').length}</div>
               </div>
-              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-100">
-                <div className="text-[11px] font-semibold text-rose-700">ชำรุด / ส่งซ่อม</div>
-                <div className="text-lg font-extrabold text-rose-800">{filteredLogs.filter((l) => l.action === 'ตรวจรับชำรุด' || l.action === 'ส่งซ่อม').length}</div>
+              <div className="p-3 rounded-2xl bg-rose-50/70 border border-rose-100 flex items-center justify-between">
+                <div className="text-xs font-semibold text-rose-800">ชำรุด / ซ่อม</div>
+                <div className="text-xl font-bold text-rose-900 tabular-nums">{filteredLogs.filter((l) => l.action === 'ตรวจรับชำรุด' || l.action === 'ส่งซ่อม').length}</div>
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1213,12 +1444,12 @@ export default function AdminPage() {
               </div>
             </div>
             <div className="text-xs font-semibold text-slate-500">
-              แสดง {filteredLogs.length} รายการ ({formatThaiMonth(logMonth)}) • ประวัติทั้งหมดในระบบ {logs.length} รายการ
+              แสดง {filteredLogs.length} รายการ ({getActivePeriodLabel()}) • ประวัติทั้งหมดในระบบ {logs.length} รายการ
             </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto rounded-2xl border border-slate-200/80">
               <table className="w-full text-left text-sm">
                 <thead>
-                  <tr className="bg-emerald-50 text-emerald-900 text-xs">
+                  <tr className="bg-slate-50 text-slate-600 text-xs border-b border-slate-200">
                     <th className="p-3 w-8">
                       <input
                         type="checkbox"
@@ -1244,7 +1475,7 @@ export default function AdminPage() {
                     </tr>
                   ) : (
                     filteredLogs.map((l) => (
-                      <tr key={l.id} className={selectedLogIds[l.id] ? 'bg-red-50/40' : ''}>
+                      <tr key={l.id} className={`transition hover:bg-emerald-50/40 ${selectedLogIds[l.id] ? 'bg-rose-50/60' : 'bg-white'}`}>
                         <td className="p-3">
                           <input
                             type="checkbox"
@@ -1415,7 +1646,7 @@ export default function AdminPage() {
         )}
 
         {tab === 'users' && (
-          <div className="bg-white rounded-2xl border border-emerald-100 p-4 space-y-4">
+          <div className="card-elevated rounded-2xl p-4 sm:p-5 space-y-4">
             <div className="flex justify-between items-center">
               <span className="text-xs font-semibold text-slate-500">บัญชีผู้ดูแลระบบ (Admin) ทั้งหมด ({usersList.length})</span>
               <button onClick={() => setShowAddUser(true)} className="px-3 py-2 rounded-xl bg-emerald-500 text-white text-xs font-bold">+ เพิ่ม Admin ใหม่</button>
@@ -1424,7 +1655,7 @@ export default function AdminPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
-                  <tr className="bg-emerald-50 text-emerald-900 text-xs">
+                  <tr className="bg-slate-50 text-slate-600 text-xs border-b border-slate-200">
                     <th className="p-3">ชื่อ-นามสกุล</th>
                     <th className="p-3">อีเมล</th>
                     <th className="p-3">เบอร์โทร</th>

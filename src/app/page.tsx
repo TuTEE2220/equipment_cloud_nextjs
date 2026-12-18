@@ -530,27 +530,29 @@ export default function DriverHomePage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-emerald-50/40">
-      <header className="bg-white/95 border-b border-emerald-200 sticky top-0 z-20">
+    <div className="min-h-screen flex flex-col app-surface">
+      <header className="bg-gradient-to-r from-[#053b2c] via-[#065f46] to-[#047857] text-white sticky top-0 z-20 shadow-lg shadow-emerald-950/15">
         <div className="max-w-lg mx-auto px-4 h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <img src="/logo.jpg" alt="WC Phattaraporn" className="h-9 w-auto object-contain rounded shrink-0" />
+            <div className="bg-white px-2 py-1 rounded-xl shadow-sm shrink-0">
+              <img src="/logo.jpg" alt="WC Phattaraporn" className="h-8 w-auto object-contain" />
+            </div>
             <div className="min-w-0">
-              <div className="font-extrabold text-emerald-950 text-sm sm:text-base truncate">เบิก-คืนอุปกรณ์</div>
-              <div className="text-[11px] text-slate-500 truncate">ติ๊กเลือกรายการ → แนบรูป → กดส่ง</div>
+              <div className="font-bold text-white text-sm sm:text-base tracking-tight truncate">เบิก-คืนอุปกรณ์คลัง</div>
+              <div className="text-[11px] text-emerald-100/80 truncate">ติ๊กเลือกรายการ → แนบรูป → กดส่ง</div>
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={openQrScanner}
-              className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-xs font-bold text-emerald-800"
+              className="px-3 py-1.5 rounded-xl bg-white text-[#065f46] hover:bg-emerald-50 text-xs font-bold shadow-sm transition"
             >
               สแกน QR
             </button>
             <Link
               href="/admin"
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white transition"
             >
               แอดมิน
             </Link>
@@ -586,15 +588,15 @@ export default function DriverHomePage() {
         )}
 
         {mode !== 'receipt' && (
-          <div className="grid grid-cols-2 gap-2 bg-white p-1.5 rounded-2xl border border-emerald-200 shadow-sm">
+          <div className="grid grid-cols-2 gap-1.5 card-elevated p-1.5 rounded-2xl">
             <button
               type="button"
               onClick={() => {
                 setMode('borrow');
                 setStatusMsg('');
               }}
-              className={`py-2.5 rounded-xl text-sm font-extrabold transition ${
-                mode === 'borrow' ? 'bg-emerald-500 text-white shadow' : 'text-slate-600 hover:bg-emerald-50'
+              className={`py-2.5 rounded-xl text-sm font-bold transition ${
+                mode === 'borrow' ? 'bg-[#065f46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               เบิก-ยืมอุปกรณ์
@@ -605,11 +607,11 @@ export default function DriverHomePage() {
                 setMode('return');
                 setStatusMsg('');
               }}
-              className={`py-2.5 rounded-xl text-sm font-extrabold transition ${
-                mode === 'return' ? 'bg-teal-600 text-white shadow' : 'text-slate-600 hover:bg-emerald-50'
+              className={`py-2.5 rounded-xl text-sm font-bold transition ${
+                mode === 'return' ? 'bg-teal-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              คืนอุปกรณ์ ({busyItems.length})
+              คืนอุปกรณ์ <span className={`ml-1 text-xs px-1.5 py-0.5 rounded-full ${mode === 'return' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}`}>{busyItems.length}</span>
             </button>
           </div>
         )}
@@ -617,15 +619,15 @@ export default function DriverHomePage() {
         {/* BORROW FORM (Google Form Tick-Box Style) */}
         {mode === 'borrow' && (
           <form onSubmit={handleBorrowSubmit} className="space-y-4">
-            <div className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-2.5 shadow-sm">
+            <div className="card-elevated rounded-2xl p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between">
-                <div className="text-xs font-extrabold text-emerald-950">1. ติ๊กเลือก เท็ม ที่ว่าง</div>
+                <div className="text-xs font-extrabold text-emerald-950">1. ติ๊กเลือก Data Logger (เท็ม) ที่ว่าง</div>
                 <span className="text-[11px] font-semibold text-emerald-700">ว่าง {availableItems.length} ตัว</span>
               </div>
               {fetchingItems ? (
                 <div className="text-xs text-slate-400 text-center py-4">กำลังโหลดรายการอุปกรณ์...</div>
               ) : availableItems.length === 0 ? (
-                <div className="text-xs text-slate-400 text-center py-4 bg-slate-50 rounded-xl">ไม่มี เท็ม ว่างในขณะนี้</div>
+                <div className="text-xs text-slate-400 text-center py-4 bg-slate-50 rounded-xl">ไม่มี Data Logger ว่างในขณะนี้</div>
               ) : (
                 <div className="grid grid-cols-1 gap-2 max-h-64 overflow-y-auto pr-0.5">
                   {availableItems.map((it) => {
@@ -664,7 +666,7 @@ export default function DriverHomePage() {
               )}
             </div>
 
-            <div className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-2.5 shadow-sm">
+            <div className="card-elevated rounded-2xl p-4 sm:p-5 space-y-3">
               <div className="text-xs font-extrabold text-emerald-950">2. ติ๊กเลือกอุปกรณ์อื่นๆ ที่หยิบไปด้วย (ถ้ามี)</div>
               <div className="grid grid-cols-2 gap-2">
                 {EXTRA_GEARS.map((gear) => {
@@ -716,11 +718,11 @@ export default function DriverHomePage() {
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-3 shadow-sm">
+            <div className="card-elevated rounded-2xl p-4 sm:p-5 space-y-3.5">
               <div className="text-xs font-extrabold text-emerald-950">3. ข้อมูล พขร. (จำค่าเก่าให้ แต่แก้ไขได้ทันที)</div>
               <div className="space-y-2.5">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">ชื่อ-นามสกุล</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">ชื่อ-นามสกุล พขร. *</label>
                   <input
                     required
                     value={borrowerName}
@@ -827,10 +829,10 @@ export default function DriverHomePage() {
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-2.5 shadow-sm">
-              <div className="text-xs font-extrabold text-emerald-950"> แนบรูปถ่ายรวมอุปกรณ์ทั้งหมด *</div>
+            <div className="card-elevated rounded-2xl p-4 sm:p-5 space-y-3">
+              <div className="text-xs font-extrabold text-emerald-950">4. แนบรูปถ่ายรวมอุปกรณ์ทั้งหมด *</div>
               <div className="grid grid-cols-2 gap-2">
-                <label className="cursor-pointer py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold text-center shadow-sm transition">
+                <label className="cursor-pointer py-2.5 px-3 rounded-xl bg-[#065f46] hover:bg-[#053b2c] text-white text-xs font-bold text-center shadow-sm transition">
                   ถ่ายรูปใหม่
                   <input
                     type="file"
@@ -843,7 +845,7 @@ export default function DriverHomePage() {
                     }}
                   />
                 </label>
-                <label className="cursor-pointer py-2.5 px-3 rounded-xl bg-white hover:bg-emerald-50 border-2 border-emerald-400 text-emerald-800 text-xs font-bold text-center transition">
+                <label className="cursor-pointer py-2.5 px-3 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-bold text-center transition">
                   เลือกรูปจากอัลบั้ม
                   <input
                     type="file"
@@ -888,7 +890,7 @@ export default function DriverHomePage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-lg disabled:opacity-50 transition"
+              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#065f46] to-[#059669] hover:from-[#053b2c] hover:to-[#047857] text-white font-bold text-sm shadow-lg shadow-emerald-900/20 disabled:opacity-50 transition"
             >
               {loading ? 'กำลังบันทึก...' : 'ยืนยันการเบิก-ยืม'}
             </button>
@@ -898,7 +900,7 @@ export default function DriverHomePage() {
         {/* RETURN FORM */}
         {mode === 'return' && (
           <form onSubmit={handleReturnSubmit} className="space-y-4">
-            <div className="bg-white rounded-2xl border border-teal-200 p-4 space-y-2.5 shadow-sm">
+            <div className="card-elevated rounded-2xl p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="text-xs font-extrabold text-teal-950">1. ติ๊กเลือกรายการที่นำมาคืน</div>
                 <span className="text-[11px] font-semibold text-teal-700">ค้างยืม {busyItems.length} รายการ</span>
@@ -956,7 +958,7 @@ export default function DriverHomePage() {
               )}
             </div>
 
-            <div className="bg-white rounded-2xl border border-teal-200 p-4 space-y-3 shadow-sm">
+            <div className="card-elevated rounded-2xl p-4 sm:p-5 space-y-3.5">
               <div className="text-xs font-extrabold text-teal-950">2. ชื่อผู้คืน &amp; แนบรูปถ่ายตอนคืน *</div>
               <input
                 required
@@ -1024,7 +1026,7 @@ export default function DriverHomePage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3.5 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold text-sm shadow-lg disabled:opacity-50 transition"
+              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-teal-700 to-emerald-600 hover:from-teal-800 hover:to-emerald-700 text-white font-bold text-sm shadow-lg shadow-teal-900/20 disabled:opacity-50 transition"
             >
               {loading ? 'กำลังบันทึก...' : 'ยืนยันการคืนอุปกรณ์'}
             </button>
@@ -1033,7 +1035,7 @@ export default function DriverHomePage() {
 
         {/* LINE-READY RECEIPT (Includes Photo, Hides Phone Number) */}
         {mode === 'receipt' && receipt && (
-          <div className="bg-white rounded-2xl border-2 border-emerald-400 p-4 shadow-md space-y-3">
+          <div className="card-elevated rounded-3xl border-2 border-emerald-500/40 p-5 shadow-xl space-y-3.5">
             <div className="flex items-center justify-between border-b border-emerald-100 pb-2.5">
               <div className="flex items-center gap-2.5">
                 <span className="w-9 h-9 rounded-full bg-emerald-500 text-white flex items-center justify-center font-extrabold text-lg shrink-0">
